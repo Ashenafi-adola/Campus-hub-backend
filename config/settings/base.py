@@ -28,12 +28,17 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+
+    "apps.accounts",
+
     "rest_framework",
     "corsheaders",
     "django_filters",
     "drf_spectacular",
     "channels",
 ]
+
+AUTH_USER_MODEL = "accounts.User"
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
