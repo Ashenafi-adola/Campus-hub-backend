@@ -109,7 +109,10 @@ jobs:
       - name: Django system check
         run: |
           python manage.py check
-
+          
+      - name: Code Quality - Check Formatting (Black)
+        run: black --check .
+        
       - name: Check Formatting (Ruff Format)
         run: ruff format --check .
 
