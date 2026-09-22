@@ -1,6 +1,9 @@
 from django.test import TestCase
+from rest_framework import status
+from rest_framework.test import APIClient
 
 from .models import User
+from .serializers import UserRegistrationSerializer
 
 
 class TestUserModel(TestCase):
@@ -50,3 +53,50 @@ class TestUserModel(TestCase):
 
         self.assertEqual(str(user), "jane@campushub.com")
         self.assertEqual(user.get_full_name, "Jane Doe")
+
+
+class TestUserRegistrationSerializer(TestCase):
+    def test_serializer_creates_user_and_hashes_password(self):
+        payload = {
+            "email": "newuser@example.com",
+            "username": "newuser",
+            "first_name": "New",
+            "last_name": "User",
+            "bio": "hello world",
+            "password": "secret123",
+        }
+
+        serializer = UserRegistrationSerializer(data=payload)
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        user = serializer.save()
+
+        self.assertEqual(user.email, "newuser@example.com")
+        self.assertTrue(user.check_password("secret123"))
+        self.assertEqual(user.username, "newuser")
+
+
+class TestCreateUserAPIView(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+    def test_create_user_endpoint_creates_user(self):
+        payload = {
+            "email": "apiuser@example.com",
+            "username": "apiuser",
+            "first_name": "Api",
+            "last_name": "User",
+            "bio": "created via endpoint",
+            "password": "secret123",
+        }
+
+        response = self.client.post(
+            "/api/v1/auth/register/",
+            payload,
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(User.objects.count(), 1)
+        self.assertEqual(User.objects.get().email, "apiuser@example.com")
+        self.assertTrue(User.objects.get().check_password("secret123"))
