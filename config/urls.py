@@ -15,10 +15,26 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+from typing import ClassVar
+
 from django.contrib import admin
 from django.urls import include, path
+from rest_framework.permissions import AllowAny, BasePermission
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+
+
+class PublicTokenObtainPairView(TokenObtainPairView):
+    permission_classes: ClassVar[list[type[BasePermission]]] = [AllowAny]
+
+
+class PublicTokenRefreshView(TokenRefreshView):
+    permission_classes: ClassVar[list[type[BasePermission]]] = [AllowAny]
+
 
 urlpatterns = [
     path("admin/", admin.site.urls),
-    path("api/v1/health", include("apps.health.urls")),
+    path("api/v1/health/", include("apps.health.urls")),
+    path("api/v1/auth/", include("apps.accounts.urls")),
+    path("api/v1/auth/token/", PublicTokenObtainPairView.as_view()),
+    path("api/v1/auth/token/refresh/", PublicTokenRefreshView.as_view()),
 ]
