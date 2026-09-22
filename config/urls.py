@@ -33,8 +33,8 @@ class PublicTokenRefreshView(TokenRefreshView):
 
 urlpatterns = [
     path("admin/", admin.site.urls),
-    path("api/v1/health", include("apps.health.urls")),
-    path("api/v1/auth", include("apps.accounts.urls")),
+    path("api/v1/health/", include("apps.health.urls")),
+    path("api/v1/auth/", include("apps.accounts.urls")),
     path("api/v1/auth/token/", PublicTokenObtainPairView.as_view()),
     path("api/v1/auth/token/refresh/", PublicTokenRefreshView.as_view()),
 ]
