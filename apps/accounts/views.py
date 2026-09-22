@@ -1,9 +1,10 @@
 from typing import ClassVar
+
 from django.db.transaction import atomic
 from rest_framework import generics
 from rest_framework.permissions import AllowAny
 
-from .models import User, EmailVerificationOTP
+from .models import EmailVerificationOTP, User
 from .serializers import UserRegistrationSerializer
 
 
@@ -16,4 +17,4 @@ class CreateUserAPIView(generics.CreateAPIView):
         with atomic():
             user = serializer.save()
             otp = EmailVerificationOTP(user=user)
-            otp.create()
+            otp.generate()

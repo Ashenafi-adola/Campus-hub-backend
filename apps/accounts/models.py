@@ -1,15 +1,16 @@
+from datetime import timedelta
 from typing import ClassVar
 
+from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import (
     AbstractBaseUser,
     BaseUserManager,
     PermissionsMixin,
 )
-from django.contrib.auth.hashers import check_password, make_password
 from django.db import models
 from django.utils import timezone
-from datetime import timedelta
 
+from apps.accounts.utils import generate_otp
 
 
 class CustomUserManager(BaseUserManager):
@@ -71,50 +72,70 @@ class User(AbstractBaseUser, PermissionsMixin):
     def get_full_name(self):
         return f"{self.first_name} {self.last_name}"
 
+
 class EmailVerificationOTP(models.Model):
-    user = models.OneToOneField(User, on_delete=models.CASCADE)
-    attempts = models.PositiveIntegerField(default=1)
-    is_used = models.BooleanField(default=False)
+    user = models.OneToOneField(
+        User,
+        on_delete=models.CASCADE,
+        related_name="email_verification",
+    )
     code = models.CharField(max_length=255)
-    created_at = models.DateTimeField(auto_now=True)
+    attempts = models.PositiveIntegerField(default=0)
+    is_used = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
-    blocked_until = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    blocked_until = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
 
     def is_expired(self):
-        return timezone.now() - self.created_at > timedelta(minutes=15)
+        return timezone.now() > self.created_at + timedelta(minutes=15)
 
-    def create(self):
-        from .utils import generate_otp
-        if self.is_active:
-            self.code = make_password(str(generate_otp()))
-            self.save()
-        elif timezone.now() > self.blocked_until:
-            self.is_active = True
-            self.code = make_password(str(generate_otp()))
-            self.save()
-        else:
-            raise Exception(f"this email is blocked untill {self.blocked_until}")
+    def generate(self):
+        self.code = make_password(str(generate_otp()))
+        self.created_at = timezone.now()
+        self.attempts = 0
+        self.is_used = False
+        self.is_active = True
+        self.blocked_until = None
+        self.save()
 
     def verify(self, raw_otp):
-        if self.is_active:
-            if self.is_expired():
-                return False
-            if self.attempts > 3:
-                self.is_active = False
-                self.blocked_until = timezone.now() + timedelta(days=1)
-                self.save(update_fields=["is_active", "blocked_until"])
-                return False
-            self.attempts += 1
-            self.save(update_fields=["attempts"])
-            if check_password(str(raw_otp), self.code):
-                self.is_used = True
-                self.save(update_fields=["is_used"])
-                return True
+        now = timezone.now()
+        if self.is_used:
             return False
-        else:
-            if self.blocked_until < timezone.now():
-                self.attempts = 0
-                self.is_active = True
-                self.save(update_fields=["is_active", "attempts"])
-                self.verify(raw_otp)
+        if not self.is_active:
+            if self.blocked_until and now < self.blocked_until:
+                return False
+            self.is_active = True
+            self.attempts = 0
+            self.blocked_until = None
+            self.save(
+                update_fields=[
+                    "is_active",
+                    "attempts",
+                    "blocked_until",
+                ]
+            )
+        if self.is_expired():
             return False
+        if self.attempts >= 3:
+            self.is_active = False
+            self.blocked_until = now + timedelta(days=1)
+            self.save(
+                update_fields=[
+                    "is_active",
+                    "blocked_until",
+                ]
+            )
+            return False
+        self.attempts += 1
+        self.save(update_fields=["attempts"])
+
+        if not check_password(str(raw_otp), self.code):
+            return False
+
+        self.is_used = True
+        self.save(update_fields=["is_used"])
+        return True

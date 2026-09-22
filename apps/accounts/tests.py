@@ -1,8 +1,12 @@
+from datetime import timedelta
+from unittest.mock import patch
+
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from .models import User
+from .models import EmailVerificationOTP, User
 from .serializers import UserRegistrationSerializer
 
 
@@ -53,6 +57,46 @@ class TestUserModel(TestCase):
 
         self.assertEqual(str(user), "jane@campushub.com")
         self.assertEqual(user.get_full_name, "Jane Doe")
+
+
+class TestEmailVerificationOTP(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="verify@example.com",
+            password="secret123",
+            username="verifyuser",
+        )
+        self.otp = EmailVerificationOTP.objects.create(
+            user=self.user, code="initial-code"
+        )
+
+    @patch("apps.accounts.models.generate_otp", return_value=123456)
+    def test_generate_and_verify_successfully(self, mock_generate_otp):
+        self.otp.generate()
+
+        self.assertTrue(self.otp.verify("123456"))
+        self.assertTrue(self.otp.is_used)
+        self.assertEqual(self.otp.attempts, 1)
+        mock_generate_otp.assert_called_once()
+
+    def test_verify_rejects_expired_code(self):
+        self.otp.created_at = timezone.now() - timedelta(minutes=16)
+        self.otp.save(update_fields=["created_at"])
+
+        self.assertTrue(self.otp.is_expired())
+        self.assertFalse(self.otp.verify("123456"))
+
+    @patch("apps.accounts.models.generate_otp", return_value=654321)
+    def test_verify_blocks_after_three_failed_attempts(self, mock_generate_otp):
+        self.otp.generate()
+
+        self.assertFalse(self.otp.verify("000000"))
+        self.assertFalse(self.otp.verify("111111"))
+        self.assertFalse(self.otp.verify("222222"))
+        self.assertFalse(self.otp.verify("654321"))
+        self.assertFalse(self.otp.is_active)
+        self.assertIsNotNone(self.otp.blocked_until)
+        mock_generate_otp.assert_called_once()
 
 
 class TestUserRegistrationSerializer(TestCase):
