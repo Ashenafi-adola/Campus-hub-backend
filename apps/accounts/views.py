@@ -28,7 +28,6 @@ class CreateUserAPIView(generics.CreateAPIView):
             otp = EmailVerificationOTP(user=user)
             code = generate_otp()
             otp.generate(code=code)
-            send_otp(user.email, code=code)
 
 
 class VerifyEmailAPIView(APIView):

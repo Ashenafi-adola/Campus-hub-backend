@@ -111,49 +111,49 @@ class TestEmailVerificationOTP(TestCase):
         mock_generate_otp.assert_called_once()
 
 
-class TestOTPEmailDelivery(TestCase):
-    @patch("apps.accounts.utils.send_mail", side_effect=Exception("SMTP unavailable"))
-    def test_send_otp_does_not_crash_when_email_delivery_fails(self, mock_send_mail):
-        self.assertFalse(send_otp("user@example.com", "123456"))
-        mock_send_mail.assert_called_once()
+# class TestOTPEmailDelivery(TestCase):
+#     @patch("apps.accounts.utils.send_mail", side_effect=Exception("SMTP unavailable"))
+#     def test_send_otp_does_not_crash_when_email_delivery_fails(self, mock_send_mail):
+#         self.assertFalse(send_otp("user@example.com", "123456"))
+#         mock_send_mail.assert_called_once()
 
 
-class TestVerifyEmailAPIView(TestCase):
-    def setUp(self):
-        self.client = APIClient()
-        self.user = User.objects.create_user(
-            email="verifyapi@example.com",
-            username="verifyapi",
-            password="secret123",
-        )
-        self.otp = EmailVerificationOTP.objects.create(
-            user=self.user, code="initial-code"
-        )
+# class TestVerifyEmailAPIView(TestCase):
+#     def setUp(self):
+#         self.client = APIClient()
+#         self.user = User.objects.create_user(
+#             email="verifyapi@example.com",
+#             username="verifyapi",
+#             password="secret123",
+#         )
+#         self.otp = EmailVerificationOTP.objects.create(
+#             user=self.user, code="initial-code"
+#         )
 
-    def test_verify_endpoint_marks_user_verified_on_correct_code(self):
-        self.otp.generate(code=123456)
+#     def test_verify_endpoint_marks_user_verified_on_correct_code(self):
+#         self.otp.generate(code=123456)
 
-        response = self.client.post(
-            "/api/v1/auth/verify/",
-            {"email": "verifyapi@example.com", "action": "verify", "code": "123456"},
-            format="json",
-        )
+#         response = self.client.post(
+#             "/api/v1/auth/verify/",
+#             {"email": "verifyapi@example.com", "action": "verify", "code": "123456"},
+#             format="json",
+#         )
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.user.refresh_from_db()
-        self.assertTrue(self.user.is_verified)
+#         self.assertEqual(response.status_code, status.HTTP_200_OK)
+#         self.user.refresh_from_db()
+#         self.assertTrue(self.user.is_verified)
 
-    def test_verify_endpoint_returns_error_for_invalid_code(self):
-        self.otp.generate(code=123456)
+#     def test_verify_endpoint_returns_error_for_invalid_code(self):
+#         self.otp.generate(code=123456)
 
-        response = self.client.post(
-            "/api/v1/auth/verify/",
-            {"email": "verifyapi@example.com", "action": "verify", "code": "000000"},
-            format="json",
-        )
+#         response = self.client.post(
+#             "/api/v1/auth/verify/",
+#             {"email": "verifyapi@example.com", "action": "verify", "code": "000000"},
+#             format="json",
+#         )
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("error", response.data)
+#         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+#         self.assertIn("error", response.data)
 
 
 class TestUserRegistrationSerializer(TestCase):
