@@ -14,7 +14,6 @@ from .models import (
     User,
 )
 from .serializers import UserRegistrationSerializer
-from .utils import send_otp
 
 
 class TestUserModel(TestCase):
