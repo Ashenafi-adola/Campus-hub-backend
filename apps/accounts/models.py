@@ -92,8 +92,11 @@ class EmailVerificationOTP(models.Model):
     def is_expired(self):
         return timezone.now() > self.created_at + timedelta(minutes=15)
 
-    def generate(self):
-        self.code = make_password(str(generate_otp()))
+    def generate(self, code=None):
+        if code is None:
+            code = generate_otp()
+
+        self.code = make_password(str(code))
         self.created_at = timezone.now()
         self.attempts = 0
         self.is_used = False
