@@ -10,16 +10,36 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
         model = User
         fields: ClassVar[list[str]] = [
             "id",
-            "email",
-            "username",
             "first_name",
             "last_name",
-            "bio",
-            "avatar",
+            "username",
+            "email",
             "password",
         ]
 
-        extra_kwargs: ClassVar[dict] = {"password": {"write_only": True}}
+        extra_kwargs: ClassVar[dict] = {
+            "password": {"write_only": True},
+            "username": {"required": True, "allow_blank": False},
+        }
 
     def create(self, validated_data):
         return User.objects.create_user(**validated_data)
+
+    def validate_email(self, value):
+        normalized_email = value.strip().lower()
+
+        if User.objects.filter(email__iexact=normalized_email).exists():
+            raise serializers.ValidationError("A user with that email already exists.")
+
+        return normalized_email
+
+    def validate_username(self, value):
+        normalized_username = value.strip()
+
+        if not normalized_username:
+            raise serializers.ValidationError("This field may not be blank.")
+
+        if User.objects.filter(username__iexact=normalized_username).exists():
+            raise serializers.ValidationError("A user with that username already exists.")
+
+        return normalized_username

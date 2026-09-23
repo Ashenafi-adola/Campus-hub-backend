@@ -119,6 +119,24 @@ class TestUserRegistrationSerializer(TestCase):
         self.assertTrue(user.check_password("secret123"))
         self.assertEqual(user.username, "newuser")
 
+    def test_serializer_rejects_duplicate_email_case_insensitively(self):
+        User.objects.create_user(
+            email="existing@example.com",
+            username="existinguser",
+            password="secret123",
+        )
+
+        serializer = UserRegistrationSerializer(
+            data={
+                "email": "Existing@Example.com",
+                "username": "newuser",
+                "password": "secret123",
+            }
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("email", serializer.errors)
+
 
 class TestCreateUserAPIView(TestCase):
     def setUp(self):
