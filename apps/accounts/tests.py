@@ -6,8 +6,15 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from .models import EmailVerificationOTP, User
+from .models import (
+    EmailVerificationOTP,
+    OTPBlockedError,
+    OTPExpiredError,
+    OTPInvalidError,
+    User,
+)
 from .serializers import UserRegistrationSerializer
+from .utils import send_otp
 
 
 class TestUserModel(TestCase):
@@ -74,7 +81,7 @@ class TestEmailVerificationOTP(TestCase):
     def test_generate_and_verify_successfully(self, mock_generate_otp):
         self.otp.generate()
 
-        self.assertTrue(self.otp.verify("123456"))
+        self.otp.verify("123456")
         self.assertTrue(self.otp.is_used)
         self.assertEqual(self.otp.attempts, 1)
         mock_generate_otp.assert_called_once()
@@ -84,19 +91,69 @@ class TestEmailVerificationOTP(TestCase):
         self.otp.save(update_fields=["created_at"])
 
         self.assertTrue(self.otp.is_expired())
-        self.assertFalse(self.otp.verify("123456"))
+        with self.assertRaises(OTPExpiredError):
+            self.otp.verify("123456")
 
     @patch("apps.accounts.models.generate_otp", return_value=654321)
     def test_verify_blocks_after_three_failed_attempts(self, mock_generate_otp):
         self.otp.generate()
 
-        self.assertFalse(self.otp.verify("000000"))
-        self.assertFalse(self.otp.verify("111111"))
-        self.assertFalse(self.otp.verify("222222"))
-        self.assertFalse(self.otp.verify("654321"))
+        with self.assertRaises(OTPInvalidError):
+            self.otp.verify("000000")
+        with self.assertRaises(OTPInvalidError):
+            self.otp.verify("111111")
+        with self.assertRaises(OTPInvalidError):
+            self.otp.verify("222222")
+        with self.assertRaises(OTPBlockedError):
+            self.otp.verify("654321")
         self.assertFalse(self.otp.is_active)
         self.assertIsNotNone(self.otp.blocked_until)
         mock_generate_otp.assert_called_once()
+
+
+class TestOTPEmailDelivery(TestCase):
+    @patch("apps.accounts.utils.send_mail", side_effect=Exception("SMTP unavailable"))
+    def test_send_otp_does_not_crash_when_email_delivery_fails(self, mock_send_mail):
+        self.assertFalse(send_otp("user@example.com", "123456"))
+        mock_send_mail.assert_called_once()
+
+
+class TestVerifyEmailAPIView(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            email="verifyapi@example.com",
+            username="verifyapi",
+            password="secret123",
+        )
+        self.otp = EmailVerificationOTP.objects.create(
+            user=self.user, code="initial-code"
+        )
+
+    def test_verify_endpoint_marks_user_verified_on_correct_code(self):
+        self.otp.generate(code=123456)
+
+        response = self.client.post(
+            "/api/v1/auth/verify/",
+            {"email": "verifyapi@example.com", "action": "verify", "code": "123456"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_verified)
+
+    def test_verify_endpoint_returns_error_for_invalid_code(self):
+        self.otp.generate(code=123456)
+
+        response = self.client.post(
+            "/api/v1/auth/verify/",
+            {"email": "verifyapi@example.com", "action": "verify", "code": "000000"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("error", response.data)
 
 
 class TestUserRegistrationSerializer(TestCase):

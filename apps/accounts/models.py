@@ -13,6 +13,22 @@ from django.utils import timezone
 from apps.accounts.utils import generate_otp
 
 
+class OTPError(Exception):
+    """Base exception for OTP verification failures."""
+
+
+class OTPInvalidError(OTPError):
+    """Raised when the supplied OTP is incorrect."""
+
+
+class OTPExpiredError(OTPError):
+    """Raised when the OTP has expired."""
+
+
+class OTPBlockedError(OTPError):
+    """Raised when the OTP is temporarily blocked after repeated failures."""
+
+
 class CustomUserManager(BaseUserManager):
     def create_user(self, email, password=None, **extra_fields):
         if not email:
@@ -106,11 +122,13 @@ class EmailVerificationOTP(models.Model):
 
     def verify(self, raw_otp):
         now = timezone.now()
+
         if self.is_used:
-            return False
+            raise OTPInvalidError("This OTP has already been used.")
+
         if not self.is_active:
             if self.blocked_until and now < self.blocked_until:
-                return False
+                raise OTPBlockedError("This OTP is temporarily blocked.")
             self.is_active = True
             self.attempts = 0
             self.blocked_until = None
@@ -121,8 +139,10 @@ class EmailVerificationOTP(models.Model):
                     "blocked_until",
                 ]
             )
+
         if self.is_expired():
-            return False
+            raise OTPExpiredError("This OTP has expired.")
+
         if self.attempts >= 3:
             self.is_active = False
             self.blocked_until = now + timedelta(days=1)
@@ -132,12 +152,13 @@ class EmailVerificationOTP(models.Model):
                     "blocked_until",
                 ]
             )
-            return False
+            raise OTPBlockedError("This OTP is temporarily blocked.")
+
         self.attempts += 1
         self.save(update_fields=["attempts"])
 
         if not check_password(str(raw_otp), self.code):
-            return False
+            raise OTPInvalidError("The provided OTP is incorrect.")
 
         self.is_used = True
         self.save(update_fields=["is_used"])

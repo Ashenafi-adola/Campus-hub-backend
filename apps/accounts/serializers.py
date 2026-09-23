@@ -40,6 +40,8 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("This field may not be blank.")
 
         if User.objects.filter(username__iexact=normalized_username).exists():
-            raise serializers.ValidationError("A user with that username already exists.")
+            raise serializers.ValidationError(
+                "A user with that username already exists."
+            )
 
         return normalized_username
