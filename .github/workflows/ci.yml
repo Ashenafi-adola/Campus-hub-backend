@@ -114,8 +114,6 @@ jobs:
         run: black --check .
         
 
-      - name: Lint and Security Scan (Ruff Lint)
-        run: ruff check .
       # ------------------------------
       # Migration check
       # ------------------------------

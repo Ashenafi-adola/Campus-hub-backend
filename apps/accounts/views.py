@@ -13,7 +13,7 @@ from .models import (
     OTPInvalidError,
     User,
 )
-from .serializers import UserRegistrationSerializer
+from .serializers import CurrentUserSerializer, UserRegistrationSerializer
 from .utils import generate_otp, send_otp
 
 
@@ -78,3 +78,12 @@ class VerifyEmailAPIView(APIView):
         return Response(
             {"message": "OTP sent successfully."}, status=status.HTTP_200_OK
         )
+
+
+class GetCurrentUserAPIView(generics.RetrieveAPIView):
+    serializer_class = CurrentUserSerializer
+    permission_classes = [AllowAny]
+    queryset = User.objects.all()
+
+    def get_object(self):
+        return self.request.user
