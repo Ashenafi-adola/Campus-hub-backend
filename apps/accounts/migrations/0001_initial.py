@@ -8,7 +8,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     initial: ClassVar[bool] = True
 
     dependencies: ClassVar[list[tuple[str, str]]] = [
