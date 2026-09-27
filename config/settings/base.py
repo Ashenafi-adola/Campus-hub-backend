@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     # inner apps
     "apps.accounts",
     "apps.health",
+    "apps.communities",
     # external apps
     "rest_framework",
     "corsheaders",
