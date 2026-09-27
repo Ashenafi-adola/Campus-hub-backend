@@ -14,6 +14,7 @@ from .models import (
     User,
 )
 from .serializers import UserRegistrationSerializer
+from .utils import send_otp
 
 
 class TestUserModel(TestCase):
@@ -108,6 +109,20 @@ class TestEmailVerificationOTP(TestCase):
         self.assertFalse(self.otp.is_active)
         self.assertIsNotNone(self.otp.blocked_until)
         mock_generate_otp.assert_called_once()
+
+    @patch("apps.accounts.utils.EmailMultiAlternatives")
+    def test_send_otp_creates_polished_email_message(self, mock_email):
+        send_otp("user@example.com", 123456)
+
+        mock_email.assert_called_once()
+        subject = mock_email.call_args.kwargs["subject"]
+        text_body = mock_email.call_args.kwargs["body"]
+        self.assertEqual(subject, "Welcome to CampusHub!")
+        self.assertIn("123456", text_body)
+
+        html_message = mock_email.return_value.attach_alternative.call_args[0][0]
+        self.assertIn("<html", html_message.lower())
+        self.assertIn("123456", html_message)
 
 
 # class TestOTPEmailDelivery(TestCase):

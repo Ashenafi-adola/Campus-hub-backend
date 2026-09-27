@@ -1,20 +1,29 @@
 from typing import ClassVar
 
 from django.db.transaction import atomic
+from django.contrib.auth import get_user_model
 from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 
 from .models import (
     EmailVerificationOTP,
     OTPBlockedError,
     OTPExpiredError,
     OTPInvalidError,
-    User,
 )
 from .serializers import CurrentUserSerializer, UserRegistrationSerializer
-from .utils import generate_otp, send_otp
+from .utils import (
+    generate_otp,
+    send_otp,
+    send_password_reset_link,
+    successful_password_reset,
+)
+from .tokens import PasswordResetToken
+
+User = get_user_model()
 
 
 class CreateUserAPIView(generics.CreateAPIView):
@@ -35,7 +44,6 @@ class VerifyEmailAPIView(APIView):
     permission_classes: ClassVar[list[type[BasePermission]]] = [AllowAny]
 
     def post(self, request, format=None):
-        print(request.data)
         email = request.data.get("email")
         user = User.objects.filter(email=email).first()
 
@@ -87,3 +95,65 @@ class GetCurrentUserAPIView(generics.RetrieveAPIView):
 
     def get_object(self):
         return self.request.user
+
+
+class RequestPasswordResetView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request, format=None):
+        email = request.data.get("email")
+
+        user = User.objects.filter(email__iexact=email).first()
+        if user is None:
+            return Response(
+                {"detail": "If the user exists, a reset Link is has been sent."},
+                status=status.HTTP_200_OK,
+            )
+        token = PasswordResetToken.for_user(user)
+        send_password_reset_link(email=email, token=token)
+
+        return Response(
+            {
+                "detail": "Password reset link has been sent",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ConfirmPasswordResetView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        token_str = request.data.get("token")
+        new_password = request.data.get("new_password")
+
+        if not token_str or not new_password:
+            return Response(
+                {"detail": "Token and new password are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            token = PasswordResetToken(token_str)
+            user_id = token["user_id"]
+            user = User.objects.get(id=user_id)
+
+            if token["password_hash"] != user.password[-10:]:
+                raise InvalidToken("This token has already been used.")
+
+            user.set_password(new_password)
+            user.save()
+            successful_password_reset(user.email)
+            return Response(
+                {"detail": "Password has been reset successfully."},
+                status=status.HTTP_200_OK,
+            )
+        except (TokenError, InvalidToken):
+            return Response(
+                {"detail": "Invalid or expired token."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except User.DoesNotExist:
+            return Response(
+                {"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND
+            )
