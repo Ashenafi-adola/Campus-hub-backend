@@ -7,7 +7,7 @@ User = get_user_model()
 
 class Community(models.Model):
     name = models.CharField(max_length=255)
-    slug = models.SlugField(max_length=255, unique=True)
+    slug = models.SlugField(max_length=255, unique=True, blank=True)
     description = models.TextField()
     icon = models.ImageField(upload_to="communities/icon/", blank=True, null=True)
     banner = models.ImageField(upload_to="communities/banner/", blank=True, null=True)

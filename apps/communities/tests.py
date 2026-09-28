@@ -1,8 +1,11 @@
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError
 from django.test import TestCase
+from django.urls import reverse
+from rest_framework.test import APIClient, APIRequestFactory, APITestCase
 
 from apps.communities.models import Community, CommunityMember
+from apps.communities.serializers import CommunitySerializer
 
 User = get_user_model()
 
@@ -74,3 +77,153 @@ class CommunityModelTests(TestCase):
                 user=self.member,
                 role="admin",
             )
+
+
+class CommunitySerializerTests(TestCase):
+    def setUp(self):
+        self.creator = User.objects.create_user(
+            email="creator@example.com",
+            username="creator",
+            password="secret123",
+            bio="Creator bio",
+        )
+        self.member = User.objects.create_user(
+            email="member@example.com",
+            username="member",
+            password="secret123",
+            bio="Member bio",
+        )
+        self.community = Community.objects.create(
+            name="AI Club",
+            description="Students exploring AI projects.",
+            creator=self.creator,
+        )
+        CommunityMember.objects.create(
+            community=self.community,
+            user=self.creator,
+            role="admin",
+            is_active=True,
+        )
+        CommunityMember.objects.create(
+            community=self.community,
+            user=self.member,
+            role="member",
+            is_active=True,
+        )
+
+    def test_serializer_returns_nested_creator_and_membership_fields(self):
+        request = APIRequestFactory().get("/")
+        request.user = self.member
+
+        serializer = CommunitySerializer(
+            instance=self.community,
+            context={"request": request},
+        )
+
+        data = serializer.data
+
+        self.assertEqual(data["creator"]["id"], self.creator.id)
+        self.assertEqual(data["creator"]["username"], "creator")
+        self.assertEqual(data["creator"]["email"], "creator@example.com")
+        self.assertEqual(data["member_count"], 2)
+        self.assertTrue(data["is_member"])
+        self.assertFalse(data["can_manage"])
+
+        creator_request = APIRequestFactory().get("/")
+        creator_request.user = self.creator
+        creator_serializer = CommunitySerializer(
+            instance=self.community,
+            context={"request": creator_request},
+        )
+        creator_data = creator_serializer.data
+        self.assertTrue(creator_data["can_manage"])
+
+
+class CommunityViewSetTests(APITestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.creator = User.objects.create_user(
+            email="creator@example.com",
+            username="creator",
+            password="secret123",
+            bio="Creator bio",
+        )
+        self.member = User.objects.create_user(
+            email="member@example.com",
+            username="member",
+            password="secret123",
+            bio="Member bio",
+        )
+
+    def test_create_community_sets_creator_and_admin_membership(self):
+        self.client.force_authenticate(user=self.creator)
+        url = reverse("communities-list")
+
+        response = self.client.post(
+            url,
+            {
+                "name": "Web Dev Circle",
+                "description": "Frontend and backend builders.",
+                "is_private": False,
+                "member_limit": 50,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        community = Community.objects.get(name="Web Dev Circle")
+        self.assertEqual(community.creator, self.creator)
+        self.assertTrue(
+            CommunityMember.objects.filter(
+                community=community,
+                user=self.creator,
+                role="admin",
+                is_active=True,
+            ).exists()
+        )
+
+    def test_join_action_adds_user_as_member(self):
+        community = Community.objects.create(
+            name="Design Society",
+            description="Design students collaborating on projects.",
+            creator=self.creator,
+        )
+
+        self.client.force_authenticate(user=self.member)
+        url = reverse("communities-join", args=[community.pk])
+
+        response = self.client.post(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(
+            CommunityMember.objects.filter(
+                community=community,
+                user=self.member,
+                role="member",
+                is_active=True,
+            ).exists()
+        )
+        self.assertEqual(response.data["status"], "joined")
+
+    def test_leave_action_marks_membership_inactive(self):
+        community = Community.objects.create(
+            name="Robotics Club",
+            description="Robotics enthusiasts and builders.",
+            creator=self.creator,
+        )
+        membership = CommunityMember.objects.create(
+            community=community,
+            user=self.member,
+            role="member",
+            is_active=True,
+        )
+
+        self.client.force_authenticate(user=self.member)
+        url = reverse("communities-leave", args=[community.pk])
+
+        response = self.client.post(url)
+
+        self.assertEqual(response.status_code, 200)
+        membership.refresh_from_db()
+        self.assertFalse(membership.is_active)
+        self.assertEqual(response.data["status"], "left")
