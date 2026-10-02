@@ -28,10 +28,11 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    # inner apps
+    # internal apps
     "apps.accounts",
     "apps.health",
     "apps.communities",
+    "apps.posts",
     # external apps
     "rest_framework",
     "corsheaders",

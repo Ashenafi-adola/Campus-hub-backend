@@ -190,7 +190,7 @@ class CommunityViewSetTests(APITestCase):
         )
 
         self.client.force_authenticate(user=self.member)
-        url = reverse("communities-join", args=[community.pk])
+        url = reverse("communities-join", args=[community.slug])
 
         response = self.client.post(url)
 
@@ -219,7 +219,7 @@ class CommunityViewSetTests(APITestCase):
         )
 
         self.client.force_authenticate(user=self.member)
-        url = reverse("communities-leave", args=[community.pk])
+        url = reverse("communities-leave", args=[community.slug])
 
         response = self.client.post(url)
 

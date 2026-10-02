@@ -13,6 +13,8 @@ class CommunityViewSet(ModelViewSet):
     serializer_class = CommunitySerializer
     queryset = Community.objects.select_related("creator").all()
 
+    lookup_field = "slug"
+
     def perform_create(self, serializer):
         community = serializer.save(creator=self.request.user)
 
@@ -23,7 +25,7 @@ class CommunityViewSet(ModelViewSet):
         )
 
     @action(detail=True, methods=["post"], permission_classes=[IsAuthenticated])
-    def join(self, request, pk=None):
+    def join(self, request, slug=None):
         community = self.get_object()
 
         membership, created = CommunityMember.objects.get_or_create(
@@ -49,7 +51,7 @@ class CommunityViewSet(ModelViewSet):
         )
 
     @action(detail=True, methods=["post"], permission_classes=[IsAuthenticated])
-    def leave(self, request, pk=None):
+    def leave(self, request, slug=None):
         community = self.get_object()
 
         if community.creator == request.user:
