@@ -1,3 +1,21 @@
 from django.contrib import admin
 
-# Register your models here.
+from .models import Post
+
+
+@admin.register(Post)
+class PostAdmin(admin.ModelAdmin):
+    list_display = (
+        "title",
+        "author",
+        "community",
+        "post_type",
+        "image",
+        "created_at",
+        "updated_at",
+        "status",
+        "slug",
+    )
+    list_filter = ("community", "post_type", "created_at", "status")
+    search_fields = ("title", "content", "author__username", "author__email")
+    readonly_fields = ("slug", "created_at", "updated_at")

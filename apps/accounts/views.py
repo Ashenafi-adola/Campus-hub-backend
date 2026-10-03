@@ -1,7 +1,7 @@
 from typing import ClassVar
 
-from django.db.transaction import atomic
 from django.contrib.auth import get_user_model
+from django.db.transaction import atomic
 from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, BasePermission
 from rest_framework.response import Response
@@ -15,13 +15,13 @@ from .models import (
     OTPInvalidError,
 )
 from .serializers import CurrentUserSerializer, UserRegistrationSerializer
+from .tokens import PasswordResetToken
 from .utils import (
     generate_otp,
     send_otp,
     send_password_reset_link,
     successful_password_reset,
 )
-from .tokens import PasswordResetToken
 
 User = get_user_model()
 

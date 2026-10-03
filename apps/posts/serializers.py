@@ -1,0 +1,59 @@
+from typing import ClassVar
+
+from rest_framework import serializers
+
+from apps.accounts.serializers import CurrentUserSerializer
+from apps.communities.models import Community
+from apps.communities.serializers import CommunitySerializer
+
+from .models import Post
+
+
+class PostSerializer(serializers.ModelSerializer):
+    author = serializers.SerializerMethodField()
+    community = serializers.SerializerMethodField()
+    community_id = serializers.PrimaryKeyRelatedField(
+        source="community",
+        queryset=Community.objects.all(),
+        write_only=True,
+    )
+
+    class Meta:
+        model = Post
+        fields: ClassVar[list[str]] = [
+            "id",
+            "author",
+            "content",
+            "title",
+            "slug",
+            "post_type",
+            "community",
+            "community_id",
+            "image",
+        ]
+        read_only_fields: ClassVar[list[str]] = [
+            "author",
+            "community",
+            "slug",
+        ]
+
+    def get_author(self, obj):
+        return CurrentUserSerializer(
+            obj.author,
+            context=self.context,
+        ).data
+
+    def get_community(self, obj):
+        return CommunitySerializer(
+            obj.community,
+            context=self.context,
+        ).data
+
+    def validate_title(self, value):
+        title = value.strip()
+        if not title:
+            raise serializers.ValidationError("Post title cannot be empty.")
+        return title
+
+    def validate_content(self, value):
+        return value.strip()

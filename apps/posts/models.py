@@ -1,6 +1,6 @@
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.contrib.auth import get_user_model
 from django.utils.text import slugify
 
 User = get_user_model()
@@ -42,7 +42,7 @@ class Post(models.Model):
         choices=STATUS_CHOICES,
         default="published",
     )
-    slug = models.SlugField(blank=True)
+    slug = models.SlugField(blank=True, unique=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -68,4 +68,8 @@ class Post(models.Model):
 
     @property
     def excerpt(self):
-        return self.content[:120] + ("..." if len(self.content) > 120 else "") if self.content else ""
+        return (
+            self.content[:120] + ("..." if len(self.content) > 120 else "")
+            if self.content
+            else ""
+        )

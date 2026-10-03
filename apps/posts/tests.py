@@ -1,9 +1,13 @@
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
-from django.contrib.auth import get_user_model
+from django.urls import reverse
+from rest_framework import status
+from rest_framework.test import APIClient
 
 from apps.communities.models import Community
 from apps.posts.models import Post
+from apps.posts.serializers import PostSerializer
 
 User = get_user_model()
 
@@ -98,3 +102,107 @@ class PostModelTests(TestCase):
 
         with self.assertRaises(ValidationError):
             post.save()
+
+
+class PostSerializerTests(TestCase):
+    def setUp(self):
+        user = User.objects.create_user(
+            email="serializer@example.com",
+            username="serializer",
+            password="secret123",
+        )
+        self.community = Community.objects.create(
+            name="Serializer Community",
+            description="A community for serializer tests.",
+            creator=user,
+        )
+
+    def test_title_must_not_be_blank(self):
+        serializer = PostSerializer(data={"title": "   "})
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("title", serializer.errors)
+
+    def test_title_and_content_are_trimmed(self):
+        serializer = PostSerializer(
+            data={
+                "title": "  Study group  ",
+                "content": "  Let's meet.  ",
+                "community_id": self.community.id,
+            }
+        )
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(serializer.validated_data["title"], "Study group")
+        self.assertEqual(serializer.validated_data["content"], "Let's meet.")
+
+    def test_slug_is_read_only(self):
+        serializer = PostSerializer(
+            data={
+                "title": "Study group",
+                "slug": "custom-slug",
+                "community_id": self.community.id,
+            }
+        )
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertNotIn("slug", serializer.validated_data)
+
+
+class PostViewSetTests(TestCase):
+    def setUp(self):
+        self.author = User.objects.create_user(
+            email="author@example.com",
+            username="author",
+            password="secret123",
+        )
+        self.other_user = User.objects.create_user(
+            email="other@example.com",
+            username="other",
+            password="secret123",
+        )
+        self.community = Community.objects.create(
+            name="Campus Tech Circle",
+            description="A community for campus tech discussions.",
+            creator=self.author,
+        )
+        self.post = Post.objects.create(
+            author=self.author,
+            community=self.community,
+            title="Study group",
+        )
+        self.client = APIClient()
+
+    def test_authenticated_user_can_create_post_for_community(self):
+        self.client.force_authenticate(user=self.author)
+
+        response = self.client.post(
+            reverse("post-list"),
+            {
+                "title": "New discussion",
+                "content": "Let's meet.",
+                "community_id": self.community.id,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        created_post = Post.objects.get(title="New discussion")
+        self.assertEqual(created_post.author, self.author)
+        self.assertEqual(created_post.community, self.community)
+
+    def test_only_author_can_update_or_delete_post(self):
+        self.client.force_authenticate(user=self.other_user)
+        detail_url = reverse("post-detail", args=[self.post.slug])
+
+        update_response = self.client.patch(
+            detail_url,
+            {"title": "Changed title"},
+            format="json",
+        )
+        delete_response = self.client.delete(detail_url)
+
+        self.assertEqual(update_response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(delete_response.status_code, status.HTTP_403_FORBIDDEN)
+        self.post.refresh_from_db()
+        self.assertEqual(self.post.title, "Study group")

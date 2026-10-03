@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from apps.accounts.serializers import CurrentUserSerializer
+
 from .models import Community
 
 
