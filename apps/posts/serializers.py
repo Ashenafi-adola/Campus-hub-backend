@@ -17,6 +17,9 @@ class PostSerializer(serializers.ModelSerializer):
         queryset=Community.objects.all(),
         write_only=True,
     )
+    score = serializers.SerializerMethodField()
+    upvote = serializers.SerializerMethodField()
+    downvote = serializers.SerializerMethodField()
 
     class Meta:
         model = Post
@@ -30,6 +33,10 @@ class PostSerializer(serializers.ModelSerializer):
             "community",
             "community_id",
             "image",
+            "score",
+            "upvote",
+            "downvote",
+            "created_at",
         ]
         read_only_fields: ClassVar[list[str]] = [
             "author",
@@ -48,6 +55,15 @@ class PostSerializer(serializers.ModelSerializer):
             obj.community,
             context=self.context,
         ).data
+
+    def get_score(self, obj):
+        return obj.upvote.count() - obj.downvote.count()
+
+    def get_upvote(self, obj):
+        return obj.upvote.count()
+
+    def get_downvote(self, obj):
+        return obj.downvote.count()
 
     def validate_title(self, value):
         title = value.strip()

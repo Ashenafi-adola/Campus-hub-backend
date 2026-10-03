@@ -43,6 +43,8 @@ class Post(models.Model):
         default="published",
     )
     slug = models.SlugField(blank=True, unique=True)
+    upvote = models.ManyToManyField(User, related_name="upvoters")
+    downvote = models.ManyToManyField(User, related_name="downvoters")
 
     class Meta:
         ordering = ["-created_at"]

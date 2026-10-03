@@ -206,3 +206,45 @@ class PostViewSetTests(TestCase):
         self.assertEqual(delete_response.status_code, status.HTTP_403_FORBIDDEN)
         self.post.refresh_from_db()
         self.assertEqual(self.post.title, "Study group")
+
+    def test_upvote_can_be_added_and_toggled_off(self):
+        self.client.force_authenticate(user=self.other_user)
+        upvote_url = reverse("post-upvote", args=[self.post.slug])
+
+        added_response = self.client.post(upvote_url)
+        self.assertEqual(added_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(added_response.data["upvote"], 1)
+        self.assertEqual(added_response.data["downvote"], 0)
+        self.assertEqual(added_response.data["score"], 1)
+        self.assertTrue(self.post.upvote.filter(pk=self.other_user.pk).exists())
+
+        removed_response = self.client.post(upvote_url)
+        self.assertEqual(removed_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(removed_response.data["upvote"], 0)
+        self.assertEqual(removed_response.data["score"], 0)
+        self.assertFalse(self.post.upvote.filter(pk=self.other_user.pk).exists())
+
+    def test_switching_vote_removes_opposite_vote(self):
+        self.client.force_authenticate(user=self.other_user)
+        self.post.downvote.add(self.other_user)
+        upvote_url = reverse("post-upvote", args=[self.post.slug])
+
+        response = self.client.post(upvote_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["upvote"], 1)
+        self.assertEqual(response.data["downvote"], 0)
+        self.assertEqual(response.data["score"], 1)
+        self.assertTrue(self.post.upvote.filter(pk=self.other_user.pk).exists())
+        self.assertFalse(self.post.downvote.filter(pk=self.other_user.pk).exists())
+
+    def test_downvote_returns_updated_counts(self):
+        self.client.force_authenticate(user=self.other_user)
+        downvote_url = reverse("post-downvote", args=[self.post.slug])
+
+        response = self.client.post(downvote_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["upvote"], 0)
+        self.assertEqual(response.data["downvote"], 1)
+        self.assertEqual(response.data["score"], -1)

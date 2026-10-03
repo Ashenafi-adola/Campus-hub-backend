@@ -57,4 +57,5 @@ class CurrentUserSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "is_verified",
+            "avatar",
         ]

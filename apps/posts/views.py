@@ -1,17 +1,15 @@
 from rest_framework.permissions import (
-    SAFE_METHODS,
-    BasePermission,
     IsAuthenticatedOrReadOnly,
+    IsAuthenticated,
 )
 from rest_framework.viewsets import ModelViewSet
+from rest_framework.decorators import action
+from rest_framework.response import Response
+
+from apps.posts.permissions import IsPostAuthorOrReadOnly
 
 from .models import Post
 from .serializers import PostSerializer
-
-
-class IsPostAuthorOrReadOnly(BasePermission):
-    def has_object_permission(self, request, view, obj):
-        return request.method in SAFE_METHODS or obj.author_id == request.user.id
 
 
 class PostViewSet(ModelViewSet):
@@ -22,3 +20,23 @@ class PostViewSet(ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(author=self.request.user)
+
+    def _toggle_vote(self, post, user, vote_field, opposite_vote_field):
+        votes = getattr(post, vote_field)
+        if votes.filter(pk=user.pk).exists():
+            votes.remove(user)
+        else:
+            votes.add(user)
+            getattr(post, opposite_vote_field).remove(user)
+
+        return Response(self.get_serializer(post).data)
+
+    @action(methods=["POST"], detail=True, permission_classes=[IsAuthenticated])
+    def upvote(self, request, slug=None):
+        post = self.get_object()
+        return self._toggle_vote(post, request.user, "upvote", "downvote")
+
+    @action(methods=["POST"], detail=True, permission_classes=[IsAuthenticated])
+    def downvote(self, request, slug=None):
+        post = self.get_object()
+        return self._toggle_vote(post, request.user, "downvote", "upvote")
