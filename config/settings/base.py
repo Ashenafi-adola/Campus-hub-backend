@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     # internal apps
     "apps.accounts",
     "apps.health",
+    "apps.comments",
     "apps.communities",
     "apps.posts",
     # external apps
