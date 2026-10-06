@@ -40,7 +40,7 @@ class PostSerializer(serializers.ModelSerializer):
             "downvote",
             "created_at",
             "upvoted",
-            "downvoted"
+            "downvoted",
         ]
         read_only_fields: ClassVar[list[str]] = [
             "author",
@@ -68,7 +68,7 @@ class PostSerializer(serializers.ModelSerializer):
 
     def get_downvote(self, obj):
         return obj.downvote.count()
-    
+
     def get_upvoted(self, obj):
         request = self.context.get("request")
         if request is None or not getattr(request.user, "is_authenticated", False):
