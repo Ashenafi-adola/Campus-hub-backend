@@ -148,6 +148,28 @@ class PostSerializerTests(TestCase):
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self.assertNotIn("slug", serializer.validated_data)
 
+    def test_vote_flags_use_authenticated_request_user(self):
+        user = User.objects.create_user(
+            email="voter@example.com",
+            username="voter",
+            password="secret123",
+        )
+        post = Post.objects.create(
+            author=user,
+            community=self.community,
+            title="Vote check",
+            content="Check vote flags.",
+        )
+        post.upvote.add(user)
+
+        serializer = PostSerializer(
+            post,
+            context={"request": type("Request", (), {"user": user})()},
+        )
+
+        self.assertTrue(serializer.data["upvoted"])
+        self.assertFalse(serializer.data["downvoted"])
+
 
 class PostViewSetTests(TestCase):
     def setUp(self):

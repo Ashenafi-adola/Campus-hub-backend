@@ -55,7 +55,7 @@ class Post(models.Model):
     def save(self, *args, **kwargs):
         if not self.title or not self.title.strip():
             raise ValidationError("Post title cannot be empty.")
-
+        
         self.title = self.title.strip()
         self.content = self.content.strip() if self.content else ""
 

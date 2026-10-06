@@ -20,6 +20,8 @@ class PostSerializer(serializers.ModelSerializer):
     score = serializers.SerializerMethodField()
     upvote = serializers.SerializerMethodField()
     downvote = serializers.SerializerMethodField()
+    upvoted = serializers.SerializerMethodField()
+    downvoted = serializers.SerializerMethodField()
 
     class Meta:
         model = Post
@@ -37,6 +39,8 @@ class PostSerializer(serializers.ModelSerializer):
             "upvote",
             "downvote",
             "created_at",
+            "upvoted",
+            "downvoted"
         ]
         read_only_fields: ClassVar[list[str]] = [
             "author",
@@ -64,6 +68,18 @@ class PostSerializer(serializers.ModelSerializer):
 
     def get_downvote(self, obj):
         return obj.downvote.count()
+    
+    def get_upvoted(self, obj):
+        request = self.context.get("request")
+        if request is None or not getattr(request.user, "is_authenticated", False):
+            return False
+        return obj.upvote.filter(pk=request.user.pk).exists()
+
+    def get_downvoted(self, obj):
+        request = self.context.get("request")
+        if request is None or not getattr(request.user, "is_authenticated", False):
+            return False
+        return obj.downvote.filter(pk=request.user.pk).exists()
 
     def validate_title(self, value):
         title = value.strip()

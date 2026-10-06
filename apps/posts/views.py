@@ -14,9 +14,13 @@ from .serializers import PostSerializer
 
 class PostViewSet(ModelViewSet):
     permission_classes = [IsAuthenticatedOrReadOnly, IsPostAuthorOrReadOnly]
-    queryset = Post.objects.select_related("author", "community")
     serializer_class = PostSerializer
     lookup_field = "slug"
+
+    def get_queryset(self):
+        qs = Post.objects.select_related("author", "community")
+        qs.order_by("created_at")
+        return qs
 
     def perform_create(self, serializer):
         serializer.save(author=self.request.user)

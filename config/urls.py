@@ -19,6 +19,8 @@ from typing import ClassVar
 
 from django.contrib import admin
 from django.urls import include, path
+from django.conf import settings
+from django.conf.urls.static import static
 from rest_framework.permissions import AllowAny, BasePermission
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
@@ -39,4 +41,4 @@ urlpatterns = [
     path("api/v1/", include("apps.posts.urls")),
     path("api/v1/auth/token/", PublicTokenObtainPairView.as_view()),
     path("api/v1/auth/token/refresh/", PublicTokenRefreshView.as_view()),
-]
+] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
