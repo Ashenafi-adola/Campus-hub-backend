@@ -39,6 +39,7 @@ urlpatterns = [
     path("api/v1/auth/", include("apps.accounts.urls")),
     path("api/v1/", include("apps.communities.urls")),
     path("api/v1/", include("apps.posts.urls")),
+    path("api/v1/", include("apps.comments.urls")),
     path("api/v1/auth/token/", PublicTokenObtainPairView.as_view()),
     path("api/v1/auth/token/refresh/", PublicTokenRefreshView.as_view()),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
