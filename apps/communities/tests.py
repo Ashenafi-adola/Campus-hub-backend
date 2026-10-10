@@ -5,7 +5,7 @@ from django.urls import reverse
 from rest_framework.test import APIClient, APIRequestFactory, APITestCase
 
 from apps.communities.models import Community, CommunityMember
-from apps.communities.serializers import CommunitySerializer
+from apps.communities.serializers import CommunityDetailSerializer, CommunitySerializer
 
 User = get_user_model()
 
@@ -138,6 +138,40 @@ class CommunitySerializerTests(TestCase):
         creator_data = creator_serializer.data
         self.assertTrue(creator_data["can_manage"])
 
+    def test_detail_serializer_returns_serialized_community_and_posts(self):
+        request = APIRequestFactory().get("/")
+        request.user = self.member
+
+        self.community.posts.create(
+            author=self.creator,
+            title="First Post",
+            content="Hello community!",
+            post_type="question",
+            status="published",
+        )
+        self.community.posts.create(
+            author=self.member,
+            title="Second Post",
+            content="Another update",
+            post_type="question",
+            status="published",
+        )
+
+        serializer = CommunityDetailSerializer(
+            self.community,
+            context={"request": request},
+        )
+
+        data = serializer.data
+
+        self.assertEqual(data["community"]["id"], self.community.id)
+        self.assertEqual(len(data["posts"]), 2)
+        self.assertEqual(
+            [post["title"] for post in data["posts"]],
+            ["Second Post", "First Post"],
+        )
+        self.assertEqual(data["posts"][0]["community"]["id"], self.community.id)
+
 
 class CommunityViewSetTests(APITestCase):
     def setUp(self):
@@ -180,6 +214,45 @@ class CommunityViewSetTests(APITestCase):
                 role="admin",
                 is_active=True,
             ).exists()
+        )
+
+    def test_retrieve_community_returns_detail_serializer_payload(self):
+        community = Community.objects.create(
+            name="Design Society",
+            description="Design students collaborating on projects.",
+            creator=self.creator,
+        )
+        CommunityMember.objects.create(
+            community=community,
+            user=self.creator,
+            role="admin",
+            is_active=True,
+        )
+        first = community.posts.create(
+            author=self.creator,
+            title="First Post",
+            content="Hello community!",
+            post_type="question",
+            status="published",
+        )
+        second = community.posts.create(
+            author=self.member,
+            title="Second Post",
+            content="Another update",
+            post_type="question",
+            status="published",
+        )
+
+        url = reverse("communities-detail", args=[community.slug])
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["community"]["id"], community.id)
+        self.assertEqual(response.data["community"]["slug"], community.slug)
+        self.assertEqual(len(response.data["posts"]), 2)
+        self.assertEqual(
+            [post["title"] for post in response.data["posts"]],
+            [second.title, first.title],
         )
 
     def test_join_action_adds_user_as_member(self):

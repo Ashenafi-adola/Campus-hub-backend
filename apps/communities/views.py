@@ -3,17 +3,22 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
-
+from apps.posts.models import Post
 from .models import Community, CommunityMember
-from .serializers import CommunitySerializer
+from .serializers import CommunitySerializer, CommunityDetailSerializer
 
 
 class CommunityViewSet(ModelViewSet):
     permission_classes = [IsAuthenticatedOrReadOnly]
     serializer_class = CommunitySerializer
     queryset = Community.objects.select_related("creator").all()
-
+    
     lookup_field = "slug"
+
+    def get_serializer_class(self):
+        if self.action == "retrieve":
+            return CommunityDetailSerializer
+        return CommunitySerializer
 
     def perform_create(self, serializer):
         community = serializer.save(creator=self.request.user)
