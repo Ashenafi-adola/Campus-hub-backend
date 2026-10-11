@@ -3,9 +3,10 @@ from typing import ClassVar
 from django.contrib.auth import get_user_model
 from django.db.transaction import atomic
 from rest_framework import generics, status
-from rest_framework.permissions import AllowAny, BasePermission
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.exceptions import PermissionDenied
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 
 from .models import (
@@ -14,7 +15,7 @@ from .models import (
     OTPExpiredError,
     OTPInvalidError,
 )
-from .serializers import CurrentUserSerializer, UserRegistrationSerializer
+from .serializers import CurrentUserSerializer, LogoutSerializer, UserRegistrationSerializer
 from .tokens import PasswordResetToken
 from .utils import (
     generate_otp,
@@ -39,6 +40,20 @@ class CreateUserAPIView(generics.CreateAPIView):
             otp.generate(code=code)
             send_otp(email=user.email, code=code)
 
+class LogoutView(APIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = LogoutSerializer
+
+    def post(self, request):
+        serializer = LogoutSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        token = serializer.validated_data["refresh"]
+
+        if str(token.payload.get("user_id")) != str(request.user.pk):
+            raise PermissionDenied("That refresh token belongs to another account.")
+
+        token.blacklist()
+        return Response(status=status.HTTP_205_RESET_CONTENT)
 
 class VerifyEmailAPIView(APIView):
     permission_classes: ClassVar[list[type[BasePermission]]] = [AllowAny]

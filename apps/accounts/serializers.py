@@ -1,6 +1,8 @@
 from typing import ClassVar
 
 from rest_framework import serializers
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import User
 
@@ -59,3 +61,14 @@ class CurrentUserSerializer(serializers.ModelSerializer):
             "is_verified",
             "avatar",
         ]
+
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+
+    def validate_refresh(self, value):
+        try: 
+            return RefreshToken(value)
+        except TokenError as exc:
+            raise serializers.ValidationError(
+                "That refresh token is invalid or has already expired"
+            ) from exc

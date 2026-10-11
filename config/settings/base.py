@@ -36,6 +36,7 @@ INSTALLED_APPS = [
     "apps.posts",
     # external apps
     "rest_framework",
+    "rest_framework_simplejwt.token_blacklist",
     "corsheaders",
     "django_filters",
     "drf_spectacular",
