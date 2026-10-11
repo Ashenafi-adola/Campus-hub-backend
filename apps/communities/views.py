@@ -12,7 +12,7 @@ class CommunityViewSet(ModelViewSet):
     permission_classes = [IsAuthenticatedOrReadOnly]
     serializer_class = CommunitySerializer
     queryset = Community.objects.select_related("creator").all()
-    
+
     lookup_field = "slug"
 
     def get_serializer_class(self):

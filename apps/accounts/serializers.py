@@ -62,11 +62,12 @@ class CurrentUserSerializer(serializers.ModelSerializer):
             "avatar",
         ]
 
+
 class LogoutSerializer(serializers.Serializer):
     refresh = serializers.CharField()
 
     def validate_refresh(self, value):
-        try: 
+        try:
             return RefreshToken(value)
         except TokenError as exc:
             raise serializers.ValidationError(

@@ -22,6 +22,8 @@ class PostSerializer(serializers.ModelSerializer):
     downvote = serializers.SerializerMethodField()
     upvoted = serializers.SerializerMethodField()
     downvoted = serializers.SerializerMethodField()
+    excerpt = serializers.SerializerMethodField()
+    comment_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Post
@@ -41,11 +43,23 @@ class PostSerializer(serializers.ModelSerializer):
             "created_at",
             "upvoted",
             "downvoted",
+            "excerpt",
+            "comment_count",
         ]
+
         read_only_fields: ClassVar[list[str]] = [
             "author",
             "community",
             "slug",
+            "score",
+            "upvote",
+            "downvote",
+            "created_at",
+            "upvoted",
+            "downvoted",
+            "excerpt",
+            "comment_count",
+            "community_id",
         ]
 
     def get_author(self, obj):
@@ -59,6 +73,12 @@ class PostSerializer(serializers.ModelSerializer):
             obj.community,
             context=self.context,
         ).data
+
+    def get_excerpt(self, obj):
+        return obj.excerpt
+
+    def get_comment_count(self, obj):
+        return obj.comment_set.count()
 
     def get_score(self, obj):
         return obj.upvote.count() - obj.downvote.count()

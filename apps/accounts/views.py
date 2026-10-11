@@ -15,7 +15,11 @@ from .models import (
     OTPExpiredError,
     OTPInvalidError,
 )
-from .serializers import CurrentUserSerializer, LogoutSerializer, UserRegistrationSerializer
+from .serializers import (
+    CurrentUserSerializer,
+    LogoutSerializer,
+    UserRegistrationSerializer,
+)
 from .tokens import PasswordResetToken
 from .utils import (
     generate_otp,
@@ -40,6 +44,7 @@ class CreateUserAPIView(generics.CreateAPIView):
             otp.generate(code=code)
             send_otp(email=user.email, code=code)
 
+
 class LogoutView(APIView):
     permission_classes = [IsAuthenticated]
     serializer_class = LogoutSerializer
@@ -54,6 +59,7 @@ class LogoutView(APIView):
 
         token.blacklist()
         return Response(status=status.HTTP_205_RESET_CONTENT)
+
 
 class VerifyEmailAPIView(APIView):
     permission_classes: ClassVar[list[type[BasePermission]]] = [AllowAny]

@@ -64,5 +64,6 @@ class CommunityDetailSerializer(serializers.Serializer):
 
     def get_posts(self, obj):
         from apps.posts.serializers import PostSerializer
+
         posts = Post.objects.filter(community=obj)
         return PostSerializer(posts, many=True, context=self.context).data
