@@ -51,7 +51,7 @@ class PostModelTests(TestCase):
         self.assertEqual(str(post), "Welcome Post")
 
     def test_post_excerpt_truncates_long_content(self):
-        content = "A" * 150
+        content = "A" * 370
         post = Post(
             author=self.user,
             community=self.community,
@@ -62,7 +62,7 @@ class PostModelTests(TestCase):
         )
 
         self.assertTrue(post.excerpt.endswith("..."))
-        self.assertEqual(len(post.excerpt), 123)
+        self.assertEqual(len(post.excerpt), 363)
 
     def test_blank_title_raises_validation_error(self):
         post = Post(

@@ -71,7 +71,7 @@ class Post(models.Model):
     @property
     def excerpt(self):
         return (
-            self.content[:120] + ("..." if len(self.content) > 120 else "")
+            self.content[:360] + ("..." if len(self.content) > 360 else "")
             if self.content
             else ""
         )

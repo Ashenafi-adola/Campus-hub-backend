@@ -7,7 +7,6 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.posts.permissions import IsPostAuthorOrReadOnly
-
 from .models import Comment
 from .serializers import CommentSerializer
 
@@ -17,8 +16,14 @@ class CommentViewSet(ModelViewSet):
     serializer_class = CommentSerializer
 
     def get_queryset(self):
-        qs = Comment.objects.select_related("author", "post")
-        qs.order_by("created_at")
+        qs = Comment.objects.select_related("author", "post").prefetch_related(
+            "replies"
+        )
+        if self.action == "list":
+            post_slug = self.request.query_params.get("post_slug")
+            if not post_slug:
+                return qs.none()
+            return qs.filter(parent=None, post__slug=post_slug)
         return qs
 
     def perform_create(self, serializer):
@@ -35,11 +40,11 @@ class CommentViewSet(ModelViewSet):
         return Response(self.get_serializer(comment).data)
 
     @action(methods=["POST"], detail=True, permission_classes=[IsAuthenticated])
-    def upvote(self, request, slug=None):
+    def upvote(self, request, pk=None):
         comment = self.get_object()
         return self._toggle_vote(comment, request.user, "upvote", "downvote")
 
     @action(methods=["POST"], detail=True, permission_classes=[IsAuthenticated])
-    def downvote(self, request, slug=None):
+    def downvote(self, request, pk=None):
         comment = self.get_object()
         return self._toggle_vote(comment, request.user, "downvote", "upvote")

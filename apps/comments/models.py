@@ -9,10 +9,14 @@ User = get_user_model()
 
 class Comment(models.Model):
     author = models.ForeignKey(User, on_delete=models.DO_NOTHING)
+    parent = models.ForeignKey(
+        "self", on_delete=models.CASCADE, blank=True, null=True, related_name="replies"
+    )
     post = models.ForeignKey(Post, on_delete=models.CASCADE)
     content = models.TextField()
     upvote = models.ManyToManyField(User, related_name="c_upvoters")
     downvote = models.ManyToManyField(User, related_name="c_downvoters")
+    accepted = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -27,6 +31,18 @@ class Comment(models.Model):
             raise ValidationError("Comment content cannot be empty.")
 
         self.content = self.content.strip()
+
+        if self.accepted and self.parent_id is not None:
+            raise ValidationError("Only top-level comments can be accepted.")
+
+        if (
+            self.accepted
+            and Comment.objects.filter(post_id=self.post_id, accepted=True)
+            .exclude(pk=self.pk)
+            .exists()
+        ):
+            raise ValidationError("Only one comment per post can be accepted.")
+
         super().save(*args, **kwargs)
 
     @property
@@ -36,6 +52,10 @@ class Comment(models.Model):
             if self.content
             else ""
         )
+
+    @property
+    def is_parent(self):
+        return self.parent is None
 
     @property
     def score(self):

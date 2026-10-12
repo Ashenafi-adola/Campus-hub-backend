@@ -1,8 +1,12 @@
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
+from django.urls import reverse
+from rest_framework import status
+from rest_framework.test import APIClient
 
 from apps.comments.models import Comment
+from apps.comments.serializers import CommentSerializer
 from apps.communities.models import Community
 from apps.posts.models import Post
 
@@ -29,6 +33,7 @@ class CommentModelTests(TestCase):
             post_type="question",
             status="published",
         )
+        self.client = APIClient()
 
     def test_comment_string_representation_uses_content(self):
         comment = Comment(author=self.user, post=self.post, content="Useful feedback")
@@ -64,3 +69,121 @@ class CommentModelTests(TestCase):
         comment.upvote.add(self.user)
 
         self.assertEqual(comment.score, 1)
+
+    def test_authenticated_user_can_upvote_and_toggle_vote_off(self):
+        comment = Comment.objects.create(
+            author=self.user,
+            post=self.post,
+            content="Vote on this comment.",
+        )
+        self.client.force_authenticate(user=self.user)
+        upvote_url = reverse("comments-upvote", args=[comment.pk])
+
+        added_response = self.client.post(upvote_url)
+        self.assertEqual(added_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(added_response.data["upvote"], 1)
+        self.assertEqual(added_response.data["downvote"], 0)
+        self.assertEqual(added_response.data["score"], 1)
+
+        removed_response = self.client.post(upvote_url)
+        self.assertEqual(removed_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(removed_response.data["upvote"], 0)
+        self.assertEqual(removed_response.data["score"], 0)
+
+    def test_reply_can_be_downvoted_and_switching_vote_removes_upvote(self):
+        parent = Comment.objects.create(
+            author=self.user,
+            post=self.post,
+            content="Parent comment.",
+        )
+        reply = Comment.objects.create(
+            author=self.user,
+            post=self.post,
+            parent=parent,
+            content="Reply to vote on.",
+        )
+        reply.upvote.add(self.user)
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.post(reverse("comments-downvote", args=[reply.pk]))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["upvote"], 0)
+        self.assertEqual(response.data["downvote"], 1)
+        self.assertEqual(response.data["score"], -1)
+        self.assertFalse(reply.upvote.filter(pk=self.user.pk).exists())
+        self.assertTrue(reply.downvote.filter(pk=self.user.pk).exists())
+
+    def test_only_one_top_level_comment_can_be_accepted_per_post(self):
+        Comment.objects.create(
+            author=self.user,
+            post=self.post,
+            content="Accepted answer",
+            accepted=True,
+        )
+
+        with self.assertRaises(ValidationError):
+            Comment(
+                author=self.user,
+                post=self.post,
+                content="Another accepted answer",
+                accepted=True,
+            ).save()
+
+        parent = Comment.objects.create(
+            author=self.user,
+            post=self.post,
+            content="Parent comment",
+        )
+
+        with self.assertRaises(ValidationError):
+            Comment(
+                author=self.user,
+                post=self.post,
+                parent=parent,
+                content="Nested accepted answer",
+                accepted=True,
+            ).save()
+
+
+class CommentSerializerTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="comment-serializer@example.com",
+            username="comment-serializer",
+            password="secret123",
+        )
+        self.community = Community.objects.create(
+            name="Comment Serializer Community",
+            description="A community for comment serializer checks.",
+            creator=self.user,
+        )
+        self.post = Post.objects.create(
+            author=self.user,
+            community=self.community,
+            title="Serializer comment post",
+            content="Post content for serializer tests.",
+            post_type="question",
+            status="published",
+        )
+
+    def test_serializer_allows_reply_parent_and_accepted_flag(self):
+        parent = Comment.objects.create(
+            author=self.user,
+            post=self.post,
+            content="Original discussion",
+        )
+
+        serializer = CommentSerializer(
+            data={
+                "content": "This is a reply",
+                "post": self.post.id,
+                "parent": parent.id,
+                "accepted": False,
+            }
+        )
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        comment = serializer.save(author=self.user)
+        self.assertEqual(comment.parent, parent)
+        self.assertFalse(comment.accepted)
