@@ -255,6 +255,49 @@ class CommunityViewSetTests(APITestCase):
             [second.title, first.title],
         )
 
+    def test_list_my_communities_returns_only_active_memberships(self):
+        joined = Community.objects.create(
+            name="Design Society",
+            description="Design students collaborating on projects.",
+            creator=self.creator,
+        )
+        CommunityMember.objects.create(
+            community=joined,
+            user=self.member,
+            role="member",
+            is_active=True,
+        )
+        not_joined = Community.objects.create(
+            name="Robotics Club",
+            description="Robotics enthusiasts and builders.",
+            creator=self.creator,
+        )
+        inactive_membership = CommunityMember.objects.create(
+            community=not_joined,
+            user=self.member,
+            role="member",
+            is_active=True,
+        )
+        inactive_membership.is_active = False
+        inactive_membership.save(update_fields=["is_active"])
+
+        self.client.force_authenticate(user=self.member)
+        response = self.client.get(
+            reverse("communities-list"),
+            {"my_communities": "true"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["id"] for item in response.data], [joined.id])
+
+    def test_list_my_communities_requires_authentication(self):
+        response = self.client.get(
+            reverse("communities-list"),
+            {"my_communities": "true"},
+        )
+
+        self.assertIn(response.status_code, (401, 403))
+
     def test_join_action_adds_user_as_member(self):
         community = Community.objects.create(
             name="Design Society",

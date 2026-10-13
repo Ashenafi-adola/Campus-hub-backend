@@ -11,9 +11,24 @@ from .serializers import CommunitySerializer, CommunityDetailSerializer
 class CommunityViewSet(ModelViewSet):
     permission_classes = [IsAuthenticatedOrReadOnly]
     serializer_class = CommunitySerializer
-    queryset = Community.objects.select_related("creator").all()
 
     lookup_field = "slug"
+
+    def get_permissions(self):
+        my_communities = self.request.query_params.get("my_communities", "").lower()
+        if self.action == "list" and my_communities in {"true", "1"}:
+            return [IsAuthenticated()]
+        return super().get_permissions()
+
+    def get_queryset(self):
+        qs = Community.objects.select_related("creator").all()
+        my_communities = self.request.query_params.get("my_communities", "").lower()
+        if my_communities in {"true", "1"}:
+            qs = qs.filter(
+                members__user=self.request.user,
+                members__is_active=True,
+            )
+        return qs
 
     def get_serializer_class(self):
         if self.action == "retrieve":
@@ -51,7 +66,7 @@ class CommunityViewSet(ModelViewSet):
             membership.save(update_fields=["is_active", "role"])
 
         return Response(
-            {"status": "joined", "role": membership.role},
+            {"status": "joined", "role": membership.role, "is_member": True},
             status=status.HTTP_200_OK,
         )
 
@@ -75,4 +90,4 @@ class CommunityViewSet(ModelViewSet):
         membership.is_active = False
         membership.save(update_fields=["is_active"])
 
-        return Response({"status": "left"}, status=status.HTTP_200_OK)
+        return Response({"status": "left", "is_member": False}, status=status.HTTP_200_OK)
