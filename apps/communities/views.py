@@ -90,4 +90,6 @@ class CommunityViewSet(ModelViewSet):
         membership.is_active = False
         membership.save(update_fields=["is_active"])
 
-        return Response({"status": "left", "is_member": False}, status=status.HTTP_200_OK)
+        return Response(
+            {"status": "left", "is_member": False}, status=status.HTTP_200_OK
+        )
