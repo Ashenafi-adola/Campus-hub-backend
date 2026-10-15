@@ -17,8 +17,19 @@ class PostViewSet(ModelViewSet):
     serializer_class = PostSerializer
     lookup_field = "slug"
 
+    def get_permissions(self):
+        my_posts = self.request.query_params.get("my_posts", "").lower()
+        if self.action == "list" and my_posts in {"true": "1"}:
+            return [IsAuthenticated()]
+        return super().get_permissions()
+
     def get_queryset(self):
         qs = Post.objects.select_related("author", "community")
+        my_posts = self.request.query_params.get("my_posts", "").lower()
+        if my_posts in {"true", "1"}:
+            qs = qs.filter(
+                author=self.request.user
+            )
         qs.order_by("created_at")
         return qs
 

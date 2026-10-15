@@ -28,6 +28,8 @@ class CommunitySerializer(serializers.ModelSerializer):
             "is_active",
             "is_featured",
             "member_limit",
+            "rules",
+            "category",
             "member_count",
             "is_member",
             "can_manage",

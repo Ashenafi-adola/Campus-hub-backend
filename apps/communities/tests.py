@@ -4,7 +4,7 @@ from django.test import TestCase
 from django.urls import reverse
 from rest_framework.test import APIClient, APIRequestFactory, APITestCase
 
-from apps.communities.models import Community, CommunityMember
+from apps.communities.models import Category, Community, CommunityMember
 from apps.communities.serializers import CommunityDetailSerializer, CommunitySerializer
 
 User = get_user_model()
@@ -33,6 +33,11 @@ class CommunityModelTests(TestCase):
         )
 
         self.assertEqual(community.slug, "campus-coding-club")
+
+    def test_category_slug_is_generated_from_name(self):
+        category = Category.objects.create(name="Computer Science")
+
+        self.assertEqual(category.slug, "computer-science")
 
     def test_member_count_and_access_checks(self):
         community = Community.objects.create(
@@ -215,6 +220,28 @@ class CommunityViewSetTests(APITestCase):
                 is_active=True,
             ).exists()
         )
+
+    def test_create_community_accepts_rules_and_category(self):
+        category = Category.objects.create(name="Technology")
+        self.client.force_authenticate(user=self.creator)
+
+        response = self.client.post(
+            reverse("communities-list"),
+            {
+                "name": "Campus Developers",
+                "description": "A place for campus developers.",
+                "rules": ["Be respectful", "No spam"],
+                "category": category.pk,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        community = Community.objects.get(name="Campus Developers")
+        self.assertEqual(community.rules, ["Be respectful", "No spam"])
+        self.assertEqual(community.category, category)
+        self.assertEqual(response.data["rules"], ["Be respectful", "No spam"])
+        self.assertEqual(response.data["category"], category.pk)
 
     def test_retrieve_community_returns_detail_serializer_payload(self):
         community = Community.objects.create(

@@ -1,6 +1,13 @@
 from django.contrib import admin
 
-from .models import Community, CommunityMember
+from .models import Category, Community, CommunityMember
+
+
+@admin.register(Category)
+class CategoryAdmin(admin.ModelAdmin):
+    list_display = ("name", "slug")
+    search_fields = ("name", "description")
+    readonly_fields = ("slug",)
 
 
 @admin.register(Community)
@@ -14,8 +21,20 @@ class CommunityAdmin(admin.ModelAdmin):
         "member_count",
         "created_at",
     )
-    list_filter = ("is_active", "is_private", "is_featured", "created_at")
-    search_fields = ("name", "description", "creator__username", "creator__email")
+    list_filter = (
+        "is_active",
+        "is_private",
+        "is_featured",
+        "category",
+        "created_at",
+    )
+    search_fields = (
+        "name",
+        "description",
+        "creator__username",
+        "creator__email",
+        "category__name",
+    )
     readonly_fields = ("slug", "created_at", "updated_at", "member_count")
     fieldsets = (
         (
@@ -26,6 +45,8 @@ class CommunityAdmin(admin.ModelAdmin):
                     "slug",
                     "description",
                     "creator",
+                    "category",
+                    "rules",
                 )
             },
         ),
