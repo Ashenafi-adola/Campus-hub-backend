@@ -5,6 +5,7 @@ from django.utils.text import slugify
 
 User = get_user_model()
 
+
 class Category(models.Model):
     name = models.CharField(max_length=255)
     slug = models.SlugField(max_length=255, unique=True, blank=True)

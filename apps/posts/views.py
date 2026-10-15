@@ -27,9 +27,7 @@ class PostViewSet(ModelViewSet):
         qs = Post.objects.select_related("author", "community")
         my_posts = self.request.query_params.get("my_posts", "").lower()
         if my_posts in {"true", "1"}:
-            qs = qs.filter(
-                author=self.request.user
-            )
+            qs = qs.filter(author=self.request.user)
         qs.order_by("created_at")
         return qs
 
