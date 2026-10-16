@@ -5,6 +5,7 @@ from apps.posts.models import Post
 
 from .models import Community, Category
 
+
 class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
@@ -16,7 +17,10 @@ class CommunitySerializer(serializers.ModelSerializer):
     creator = CurrentUserSerializer(read_only=True)
     category = CategorySerializer(read_only=True)
     category_id = serializers.PrimaryKeyRelatedField(
-        queryset=Category.objects.all(), source="category", write_only=True, required=False
+        queryset=Category.objects.all(),
+        source="category",
+        write_only=True,
+        required=False,
     )
     member_count = serializers.IntegerField(read_only=True)
     is_member = serializers.SerializerMethodField()

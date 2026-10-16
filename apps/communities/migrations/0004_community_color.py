@@ -6,13 +6,13 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('communities', '0003_category_and_community_category_rules'),
+        ("communities", "0003_category_and_community_category_rules"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='community',
-            name='color',
+            model_name="community",
+            name="color",
             field=models.CharField(default="#137CC2", max_length=7),
         ),
     ]

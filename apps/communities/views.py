@@ -4,7 +4,12 @@ from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnl
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 from .models import Community, CommunityMember, Category
-from .serializers import CommunitySerializer, CommunityDetailSerializer, CategorySerializer
+from .serializers import (
+    CommunitySerializer,
+    CommunityDetailSerializer,
+    CategorySerializer,
+)
+
 
 class CategoryViewSet(ModelViewSet):
     permission_classes = [IsAuthenticatedOrReadOnly]

@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError
 from django.test import TestCase
@@ -33,6 +35,26 @@ class CommunityModelTests(TestCase):
         )
 
         self.assertEqual(community.slug, "campus-coding-club")
+
+    def test_community_color_is_generated_as_a_hex_color(self):
+        community = Community.objects.create(
+            name="Colorful Club",
+            description="A community with an automatically generated color.",
+            creator=self.creator,
+        )
+
+        self.assertRegex(community.color, r"^#[0-9a-fA-F]{6}$")
+
+    def test_community_color_can_be_set_when_slug_already_exists(self):
+        community = Community.objects.create(
+            name="Custom Color Club",
+            slug="custom-color-club",
+            description="A community with a selected color.",
+            creator=self.creator,
+            color="#A1B2C3",
+        )
+
+        self.assertEqual(community.color, "#A1B2C3")
 
     def test_category_slug_is_generated_from_name(self):
         category = Category.objects.create(name="Computer Science")
@@ -133,6 +155,8 @@ class CommunitySerializerTests(TestCase):
         self.assertEqual(data["member_count"], 2)
         self.assertTrue(data["is_member"])
         self.assertFalse(data["can_manage"])
+        self.assertEqual(data["color"], self.community.color)
+        self.assertEqual(data["category"], None)
 
         creator_request = APIRequestFactory().get("/")
         creator_request.user = self.creator
@@ -142,6 +166,21 @@ class CommunitySerializerTests(TestCase):
         )
         creator_data = creator_serializer.data
         self.assertTrue(creator_data["can_manage"])
+
+    def test_serializer_accepts_category_id_and_keeps_color_read_only(self):
+        category = Category.objects.create(name="Technology")
+        serializer = CommunitySerializer(
+            data={
+                "name": "Developer Circle",
+                "description": "A community for developers.",
+                "category_id": category.pk,
+                "color": "#000000",
+            }
+        )
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(serializer.validated_data["category"], category)
+        self.assertNotIn("color", serializer.validated_data)
 
     def test_detail_serializer_returns_serialized_community_and_posts(self):
         request = APIRequestFactory().get("/")
@@ -225,23 +264,30 @@ class CommunityViewSetTests(APITestCase):
         category = Category.objects.create(name="Technology")
         self.client.force_authenticate(user=self.creator)
 
-        response = self.client.post(
-            reverse("communities-list"),
-            {
-                "name": "Campus Developers",
-                "description": "A place for campus developers.",
-                "rules": ["Be respectful", "No spam"],
-                "category": category.pk,
-            },
-            format="json",
-        )
+        with patch(
+            "apps.communities.models.generate_colorful_hex",
+            return_value="#123ABC",
+        ):
+            response = self.client.post(
+                reverse("communities-list"),
+                {
+                    "name": "Campus Developers",
+                    "description": "A place for campus developers.",
+                    "rules": ["Be respectful", "No spam"],
+                    "category_id": category.pk,
+                    "color": "#000000",
+                },
+                format="json",
+            )
 
         self.assertEqual(response.status_code, 201)
         community = Community.objects.get(name="Campus Developers")
         self.assertEqual(community.rules, ["Be respectful", "No spam"])
         self.assertEqual(community.category, category)
         self.assertEqual(response.data["rules"], ["Be respectful", "No spam"])
-        self.assertEqual(response.data["category"], category.pk)
+        self.assertEqual(response.data["category"]["id"], category.pk)
+        self.assertEqual(response.data["color"], "#123ABC")
+        self.assertEqual(community.color, "#123ABC")
 
     def test_retrieve_community_returns_detail_serializer_payload(self):
         community = Community.objects.create(
@@ -276,6 +322,7 @@ class CommunityViewSetTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["community"]["id"], community.id)
         self.assertEqual(response.data["community"]["slug"], community.slug)
+        self.assertEqual(response.data["community"]["color"], community.color)
         self.assertEqual(len(response.data["posts"]), 2)
         self.assertEqual(
             [post["title"] for post in response.data["posts"]],
@@ -324,6 +371,38 @@ class CommunityViewSetTests(APITestCase):
         )
 
         self.assertIn(response.status_code, (401, 403))
+
+    def test_category_endpoints_list_publicly_and_require_authentication_to_create(
+        self,
+    ):
+        category = Category.objects.create(
+            name="Technology",
+            description="Technology clubs and projects.",
+        )
+
+        list_response = self.client.get(reverse("categories-list"))
+
+        self.assertEqual(list_response.status_code, 200)
+        self.assertEqual(list_response.data[0]["id"], category.id)
+        self.assertEqual(list_response.data[0]["slug"], "technology")
+
+        create_url = reverse("categories-list")
+        unauthenticated_response = self.client.post(
+            create_url,
+            {"name": "Arts", "description": "Creative campus communities."},
+            format="json",
+        )
+        self.assertIn(unauthenticated_response.status_code, (401, 403))
+
+        self.client.force_authenticate(user=self.creator)
+        create_response = self.client.post(
+            create_url,
+            {"name": "Arts", "description": "Creative campus communities."},
+            format="json",
+        )
+
+        self.assertEqual(create_response.status_code, 201)
+        self.assertEqual(create_response.data["slug"], "arts")
 
     def test_join_action_adds_user_as_member(self):
         community = Community.objects.create(

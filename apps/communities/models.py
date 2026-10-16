@@ -1,6 +1,5 @@
 import colorsys
-
-from PIL.ImagePalette import random
+import random
 from django.contrib.auth import get_user_model
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
@@ -108,6 +107,7 @@ class CommunityMember(models.Model):
 
     def __str__(self):
         return f"{self.user} -> {self.community}"
+
 
 def generate_colorful_hex():
     h = random.random()
