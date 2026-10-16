@@ -3,9 +3,14 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
-from apps.posts.models import Post
-from .models import Community, CommunityMember
-from .serializers import CommunitySerializer, CommunityDetailSerializer
+from .models import Community, CommunityMember, Category
+from .serializers import CommunitySerializer, CommunityDetailSerializer, CategorySerializer
+
+class CategoryViewSet(ModelViewSet):
+    permission_classes = [IsAuthenticatedOrReadOnly]
+    serializer_class = CategorySerializer
+    queryset = Category.objects.all()
+    lookup_field = "slug"
 
 
 class CommunityViewSet(ModelViewSet):
@@ -21,7 +26,7 @@ class CommunityViewSet(ModelViewSet):
         return super().get_permissions()
 
     def get_queryset(self):
-        qs = Community.objects.select_related("creator").all()
+        qs = Community.objects.select_related("creator", "category").all()
         my_communities = self.request.query_params.get("my_communities", "").lower()
         if my_communities in {"true", "1"}:
             qs = qs.filter(

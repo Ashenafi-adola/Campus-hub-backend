@@ -3,11 +3,21 @@ from rest_framework import serializers
 from apps.accounts.serializers import CurrentUserSerializer
 from apps.posts.models import Post
 
-from .models import Community
+from .models import Community, Category
+
+class CategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Category
+        fields = ["id", "name", "slug", "description"]
+        read_only_fields = ["slug"]
 
 
 class CommunitySerializer(serializers.ModelSerializer):
     creator = CurrentUserSerializer(read_only=True)
+    category = CategorySerializer(read_only=True)
+    category_id = serializers.PrimaryKeyRelatedField(
+        queryset=Category.objects.all(), source="category", write_only=True, required=False
+    )
     member_count = serializers.IntegerField(read_only=True)
     is_member = serializers.SerializerMethodField()
     can_manage = serializers.SerializerMethodField()
@@ -29,16 +39,26 @@ class CommunitySerializer(serializers.ModelSerializer):
             "is_featured",
             "member_limit",
             "rules",
+            "category_id",
             "category",
             "member_count",
             "is_member",
             "can_manage",
+            "color",
         ]
         read_only_fields = [
             "slug",
-            "creator",
             "created_at",
             "updated_at",
+            "creator",
+            "is_active",
+            "is_featured",
+            "member_limit",
+            "category",
+            "member_count",
+            "is_member",
+            "can_manage",
+            "color",
         ]
 
     def get_is_member(self, obj):

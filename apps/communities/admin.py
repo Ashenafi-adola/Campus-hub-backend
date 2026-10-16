@@ -47,6 +47,7 @@ class CommunityAdmin(admin.ModelAdmin):
                     "creator",
                     "category",
                     "rules",
+                    "color",
                 )
             },
         ),

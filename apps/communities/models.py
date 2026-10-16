@@ -1,3 +1,6 @@
+import colorsys
+
+from PIL.ImagePalette import random
 from django.contrib.auth import get_user_model
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
@@ -48,6 +51,7 @@ class Community(models.Model):
         blank=True,
         related_name="communities",
     )
+    color = models.CharField(max_length=7, default="#137CC2")  # Hex color code
 
     class Meta:
         ordering = ["-created_at"]
@@ -58,6 +62,7 @@ class Community(models.Model):
     def save(self, *args, **kwargs):
         if not self.slug:
             self.slug = slugify(self.name)
+            self.color = generate_colorful_hex()
         super().save(*args, **kwargs)
 
     @property
@@ -103,3 +108,10 @@ class CommunityMember(models.Model):
 
     def __str__(self):
         return f"{self.user} -> {self.community}"
+
+def generate_colorful_hex():
+    h = random.random()
+    s = random.uniform(0.7, 1.0)
+    l = random.uniform(0.45, 0.65)
+    r, g, b = colorsys.hls_to_rgb(h, l, s)
+    return f"#{int(r*255):02x}{int(g*255):02x}{int(b*255):02x}"
