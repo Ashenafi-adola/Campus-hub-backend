@@ -1,3 +1,6 @@
+import json
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
@@ -37,6 +40,85 @@ class PostModelTests(TestCase):
         )
 
         self.assertEqual(post.slug, "ai-and-machine-learning-weekly")
+
+    def test_question_title_is_normalized_once(self):
+        post = Post.objects.create(
+            author=self.user,
+            community=self.community,
+            title="  Where to study?  ",
+            content="Looking for a quiet place.",
+            post_type="question",
+        )
+
+        post.save()
+
+        self.assertEqual(post.title, "Where to study?")
+        self.assertEqual(post.slug, "where-to-study")
+
+    def test_poll_initializes_votes_and_requires_valid_options_and_duration(self):
+        post = Post.objects.create(
+            author=self.user,
+            community=self.community,
+            title="Best study time",
+            post_type="poll",
+            polls=[" Morning ", " Evening "],
+            poll_length=timedelta(days=1),
+        )
+
+        self.assertEqual(post.polls, ["Morning", "Evening"])
+        self.assertEqual(post.poll_votes, [0, 0])
+        self.assertEqual(post.title, "Best study time")
+
+    def test_poll_rejects_blank_options(self):
+        post = Post(
+            author=self.user,
+            community=self.community,
+            title="Best study time",
+            post_type="poll",
+            polls=["Morning", " "],
+            poll_length=timedelta(days=1),
+        )
+
+        with self.assertRaises(ValidationError):
+            post.save()
+
+    def test_poll_rejects_mismatched_vote_counts(self):
+        post = Post(
+            author=self.user,
+            community=self.community,
+            title="Best study time",
+            post_type="poll",
+            polls=["Morning", "Evening"],
+            poll_votes=[0],
+            poll_length=timedelta(days=1),
+        )
+
+        with self.assertRaises(ValidationError):
+            post.save()
+
+    def test_poll_requires_positive_duration(self):
+        post = Post(
+            author=self.user,
+            community=self.community,
+            title="Best study time",
+            post_type="poll",
+            polls=["Morning", "Evening"],
+            poll_length=timedelta(0),
+        )
+
+        with self.assertRaises(ValidationError):
+            post.save()
+
+    def test_image_post_requires_at_least_one_image(self):
+        post = Post(
+            author=self.user,
+            community=self.community,
+            title="Campus event",
+            post_type="image",
+        )
+
+        with self.assertRaises(ValidationError):
+            post.save()
 
     def test_post_string_representation_uses_title(self):
         post = Post(
@@ -96,7 +178,7 @@ class PostModelTests(TestCase):
             community=self.community,
             title="Invalid Status",
             content="This should fail.",
-            post_type="image",
+            post_type="discussion",
             status="not-a-status",
         )
 
@@ -142,11 +224,20 @@ class PostSerializerTests(TestCase):
                 "title": "Study group",
                 "slug": "custom-slug",
                 "community_id": self.community.id,
+                "post_type": "discussion",
             }
         )
 
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self.assertNotIn("slug", serializer.validated_data)
+
+    def test_images_are_returned_as_json_serializable_urls(self):
+        post = Post(image1="posts/image/photo.jpg")
+
+        images = PostSerializer().get_images(post)
+
+        self.assertEqual(images, [post.image1.url])
+        self.assertEqual(json.loads(json.dumps(images)), images)
 
     def test_vote_flags_use_authenticated_request_user(self):
         user = User.objects.create_user(
@@ -192,6 +283,7 @@ class PostViewSetTests(TestCase):
             author=self.author,
             community=self.community,
             title="Study group",
+            content="the content of the post is this",
         )
         self.client = APIClient()
 

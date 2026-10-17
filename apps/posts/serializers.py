@@ -1,5 +1,8 @@
+from copy import copy
+from datetime import timedelta
 from typing import ClassVar
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from apps.accounts.serializers import CurrentUserSerializer
@@ -24,6 +27,7 @@ class PostSerializer(serializers.ModelSerializer):
     downvoted = serializers.SerializerMethodField()
     excerpt = serializers.SerializerMethodField()
     comment_count = serializers.SerializerMethodField()
+    images = serializers.SerializerMethodField()
 
     class Meta:
         model = Post
@@ -34,9 +38,16 @@ class PostSerializer(serializers.ModelSerializer):
             "title",
             "slug",
             "post_type",
+            "image1",
+            "image2",
+            "image3",
+            "image4",
+            "images",
+            "polls",
+            "poll_votes",
+            "poll_length",
             "community",
             "community_id",
-            "image",
             "score",
             "upvote",
             "downvote",
@@ -45,6 +56,7 @@ class PostSerializer(serializers.ModelSerializer):
             "downvoted",
             "excerpt",
             "comment_count",
+            "tags",
         ]
 
         read_only_fields: ClassVar[list[str]] = [
@@ -58,8 +70,10 @@ class PostSerializer(serializers.ModelSerializer):
             "upvoted",
             "downvoted",
             "excerpt",
+            "images",
             "comment_count",
             "community_id",
+            "poll_votes",
         ]
 
     def get_author(self, obj):
@@ -68,11 +82,27 @@ class PostSerializer(serializers.ModelSerializer):
             context=self.context,
         ).data
 
+    def set_poll_length(self, value):
+        if value is not None:
+            return timedelta(days=value)
+        return timedelta(days=1)
+
     def get_community(self, obj):
         return CommunitySerializer(
             obj.community,
             context=self.context,
         ).data
+
+    def get_images(self, obj):
+        images = []
+        request = self.context.get("request")
+        for image in (obj.image1, obj.image2, obj.image3, obj.image4):
+            if image:
+                url = image.url
+                if request is not None:
+                    url = request.build_absolute_uri(url)
+                images.append(url)
+        return images
 
     def get_excerpt(self, obj):
         return obj.excerpt
@@ -109,3 +139,20 @@ class PostSerializer(serializers.ModelSerializer):
 
     def validate_content(self, value):
         return value.strip()
+
+    def validate(self, attrs):
+        post = copy(self.instance) if self.instance else Post()
+        for field, value in attrs.items():
+            setattr(post, field, value)
+
+        try:
+            post.clean()
+        except DjangoValidationError as error:
+            raise serializers.ValidationError(
+                error.message_dict if hasattr(error, "message_dict") else error.messages
+            ) from error
+
+        for field in ("title", "content"):
+            if field in attrs:
+                attrs[field] = getattr(post, field)
+        return attrs
