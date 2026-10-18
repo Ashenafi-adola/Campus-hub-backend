@@ -1,6 +1,18 @@
 from django.contrib import admin
 
-from .models import Post
+from .models import Post, PollOption, PollVote
+
+
+@admin.register(PollOption)
+class PollOptionAdmin(admin.ModelAdmin):
+    list_display = ("post", "text")
+    search_fields = ("text", "post__title", "post__author__username")
+
+
+@admin.register(PollVote)
+class PollVoteAdmin(admin.ModelAdmin):
+    list_display = ("option", "user")
+    search_fields = ("option__text", "user__username", "user__email")
 
 
 @admin.register(Post)

@@ -3,14 +3,19 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.communities.models import Community
-from apps.posts.models import Post
-from apps.posts.serializers import PostSerializer
+from apps.posts.models import PollOption, PollVote, Post
+from apps.posts.serializers import (
+    PollOptionSerializer,
+    PollVoteSerializer,
+    PostSerializer,
+)
 
 User = get_user_model()
 
@@ -55,46 +60,30 @@ class PostModelTests(TestCase):
         self.assertEqual(post.title, "Where to study?")
         self.assertEqual(post.slug, "where-to-study")
 
-    def test_poll_initializes_votes_and_requires_valid_options_and_duration(self):
+    def test_poll_post_accepts_positive_duration(self):
         post = Post.objects.create(
             author=self.user,
             community=self.community,
             title="Best study time",
             post_type="poll",
-            polls=[" Morning ", " Evening "],
             poll_length=timedelta(days=1),
         )
 
-        self.assertEqual(post.polls, ["Morning", "Evening"])
-        self.assertEqual(post.poll_votes, [0, 0])
+        self.assertEqual(post.poll_length, timedelta(days=1))
         self.assertEqual(post.title, "Best study time")
 
-    def test_poll_rejects_blank_options(self):
-        post = Post(
+    def test_poll_options_are_stored_as_related_rows(self):
+        post = Post.objects.create(
             author=self.user,
             community=self.community,
             title="Best study time",
             post_type="poll",
-            polls=["Morning", " "],
             poll_length=timedelta(days=1),
         )
+        morning = PollOption.objects.create(post=post, text="Morning")
+        evening = PollOption.objects.create(post=post, text="Evening")
 
-        with self.assertRaises(ValidationError):
-            post.save()
-
-    def test_poll_rejects_mismatched_vote_counts(self):
-        post = Post(
-            author=self.user,
-            community=self.community,
-            title="Best study time",
-            post_type="poll",
-            polls=["Morning", "Evening"],
-            poll_votes=[0],
-            poll_length=timedelta(days=1),
-        )
-
-        with self.assertRaises(ValidationError):
-            post.save()
+        self.assertEqual(list(post.poll_options.all()), [morning, evening])
 
     def test_poll_requires_positive_duration(self):
         post = Post(
@@ -102,7 +91,6 @@ class PostModelTests(TestCase):
             community=self.community,
             title="Best study time",
             post_type="poll",
-            polls=["Morning", "Evening"],
             poll_length=timedelta(0),
         )
 
@@ -185,6 +173,37 @@ class PostModelTests(TestCase):
         with self.assertRaises(ValidationError):
             post.save()
 
+    def test_poll_vote_is_unique_per_option_and_user(self):
+        post = Post.objects.create(
+            author=self.user,
+            community=self.community,
+            title="Best study time",
+            post_type="poll",
+            poll_length=timedelta(days=1),
+        )
+        option = PollOption.objects.create(post=post, text="Morning")
+
+        PollVote.objects.create(option=option, user=self.user)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            PollVote.objects.create(option=option, user=self.user)
+
+        self.assertEqual(option.option_votes.count(), 1)
+
+    def test_poll_vote_can_be_deleted(self):
+        post = Post.objects.create(
+            author=self.user,
+            community=self.community,
+            title="Best study time",
+            post_type="poll",
+            poll_length=timedelta(days=1),
+        )
+        option = PollOption.objects.create(post=post, text="Morning")
+        vote = PollVote.objects.create(option=option, user=self.user)
+
+        vote.delete()
+
+        self.assertEqual(option.option_votes.count(), 0)
+
 
 class PostSerializerTests(TestCase):
     def setUp(self):
@@ -260,6 +279,121 @@ class PostSerializerTests(TestCase):
 
         self.assertTrue(serializer.data["upvoted"])
         self.assertFalse(serializer.data["downvoted"])
+
+    def test_poll_option_serializer_returns_vote_count_and_voter_flag(self):
+        voter = User.objects.create_user(
+            email="poll-voter@example.com",
+            username="poll-voter",
+            password="test-password",
+        )
+        post = Post.objects.create(
+            author=voter,
+            community=self.community,
+            title="Best study time",
+            post_type="poll",
+            poll_length=timedelta(days=1),
+        )
+        option = PollOption.objects.create(post=post, text="Morning")
+        PollVote.objects.create(option=option, user=voter)
+
+        serializer = PollOptionSerializer(
+            option,
+            context={"request": type("Request", (), {"user": voter})()},
+        )
+
+        self.assertEqual(serializer.data["option_votes"], 1)
+        self.assertTrue(serializer.data["voted"])
+
+    def test_poll_option_serializer_returns_false_for_anonymous_or_missing_request(
+        self,
+    ):
+        user = User.objects.create_user(
+            email="poll-option-author@example.com",
+            username="poll-option-author",
+            password="test-password",
+        )
+        post = Post.objects.create(
+            author=user,
+            community=self.community,
+            title="Best study time",
+            post_type="poll",
+            poll_length=timedelta(days=1),
+        )
+        option = PollOption.objects.create(post=post, text="Morning")
+
+        without_request = PollOptionSerializer(option)
+        anonymous_request = type(
+            "Request",
+            (),
+            {"user": type("AnonymousUser", (), {"is_authenticated": False})()},
+        )()
+        anonymous = PollOptionSerializer(
+            option,
+            context={"request": anonymous_request},
+        )
+
+        self.assertFalse(without_request.data["voted"])
+        self.assertFalse(anonymous.data["voted"])
+
+    def test_post_serializer_returns_poll_options_with_vote_data(self):
+        author = User.objects.create_user(
+            email="poll-post-author@example.com",
+            username="poll-post-author",
+            password="test-password",
+        )
+        voter = User.objects.create_user(
+            email="poll-post-voter@example.com",
+            username="poll-post-voter",
+            password="test-password",
+        )
+        post = Post.objects.create(
+            author=author,
+            community=self.community,
+            title="Best study time",
+            post_type="poll",
+            poll_length=timedelta(days=1),
+        )
+        option = PollOption.objects.create(post=post, text="Morning")
+        PollVote.objects.create(option=option, user=voter)
+
+        serializer = PostSerializer(
+            post,
+            context={"request": type("Request", (), {"user": voter})()},
+        )
+
+        self.assertEqual(
+            serializer.data["polls"],
+            [
+                {
+                    "id": option.id,
+                    "post": post.id,
+                    "text": "Morning",
+                    "option_votes": 1,
+                    "voted": True,
+                }
+            ],
+        )
+
+    def test_poll_vote_serializer_returns_user_and_option_ids(self):
+        user = User.objects.create_user(
+            email="poll-serializer-voter@example.com",
+            username="poll-serializer-voter",
+            password="test-password",
+        )
+        post = Post.objects.create(
+            author=user,
+            community=self.community,
+            title="Best study time",
+            post_type="poll",
+            poll_length=timedelta(days=1),
+        )
+        option = PollOption.objects.create(post=post, text="Morning")
+        vote = PollVote.objects.create(option=option, user=user)
+
+        serializer = PollVoteSerializer(vote)
+
+        self.assertEqual(serializer.data["user"], user.id)
+        self.assertEqual(serializer.data["option"], option.id)
 
 
 class PostViewSetTests(TestCase):

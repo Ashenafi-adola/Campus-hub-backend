@@ -9,7 +9,7 @@ from apps.accounts.serializers import CurrentUserSerializer
 from apps.communities.models import Community
 from apps.communities.serializers import CommunitySerializer
 
-from .models import Post
+from .models import PollOption, PollVote, Post
 
 
 class PostSerializer(serializers.ModelSerializer):
@@ -28,6 +28,7 @@ class PostSerializer(serializers.ModelSerializer):
     excerpt = serializers.SerializerMethodField()
     comment_count = serializers.SerializerMethodField()
     images = serializers.SerializerMethodField()
+    polls = serializers.SerializerMethodField()
 
     class Meta:
         model = Post
@@ -44,7 +45,6 @@ class PostSerializer(serializers.ModelSerializer):
             "image4",
             "images",
             "polls",
-            "poll_votes",
             "poll_length",
             "community",
             "community_id",
@@ -73,8 +73,13 @@ class PostSerializer(serializers.ModelSerializer):
             "images",
             "comment_count",
             "community_id",
-            "poll_votes",
         ]
+        extra_kwargs = {
+            "image1": {"write_only": True},
+            "image2": {"write_only": True},
+            "image3": {"write_only": True},
+            "image4": {"write_only": True},
+        }
 
     def get_author(self, obj):
         return CurrentUserSerializer(
@@ -86,6 +91,13 @@ class PostSerializer(serializers.ModelSerializer):
         if value is not None:
             return timedelta(days=value)
         return timedelta(days=1)
+
+    def get_polls(self, obj):
+        return PollOptionSerializer(
+            obj.poll_options.all(),
+            many=True,
+            context=self.context,
+        ).data
 
     def get_community(self, obj):
         return CommunitySerializer(
@@ -156,3 +168,27 @@ class PostSerializer(serializers.ModelSerializer):
             if field in attrs:
                 attrs[field] = getattr(post, field)
         return attrs
+
+
+class PollOptionSerializer(serializers.ModelSerializer):
+    option_votes = serializers.SerializerMethodField()
+    voted = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PollOption
+        fields = ["id", "post", "text", "option_votes", "voted"]
+
+    def get_option_votes(self, obj):
+        return obj.option_votes.count()
+
+    def get_voted(self, obj):
+        request = self.context.get("request")
+        if request is None or not getattr(request.user, "is_authenticated", False):
+            return False
+        return obj.option_votes.filter(user=request.user).exists()
+
+
+class PollVoteSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PollVote
+        fields = ["id", "user", "option"]

@@ -43,18 +43,6 @@ class Post(models.Model):
     image4 = models.ImageField(upload_to="posts/image/", blank=True, null=True)
 
     # The following fields are for poll posts. They are optional and can be null.
-    polls = ArrayField(
-        models.CharField(max_length=255),
-        blank=True,
-        default=list,
-        help_text="List of poll options for poll posts.",
-    )
-    poll_votes = ArrayField(
-        models.IntegerField(),
-        blank=True,
-        default=list,
-        help_text="List of vote counts corresponding to poll options.",
-    )
     poll_length = models.DurationField(
         blank=True,
         null=True,
@@ -101,40 +89,11 @@ class Post(models.Model):
             (self.image1, self.image2, self.image3, self.image4)
         ):
             errors["image1"] = "Image posts must have at least one image."
-        elif self.post_type == "poll":
-            options = self.polls or []
-            if not isinstance(options, list):
-                errors["polls"] = "Poll options must be provided as a list."
-                options = []
-            elif len(options) < 2:
-                errors["polls"] = "Poll posts must have at least two options."
-            elif any(
-                not isinstance(option, str) or not option.strip() for option in options
-            ):
-                errors["polls"] = "Poll options cannot be blank."
-            else:
-                self.polls = [option.strip() for option in options]
-
-            if not isinstance(
-                self.poll_length, timedelta
-            ) or self.poll_length <= timedelta(0):
-                errors["poll_length"] = "Poll length must be greater than zero."
-
-            votes = self.poll_votes or []
-            if not isinstance(votes, list):
-                errors["poll_votes"] = "Poll vote counts must be provided as a list."
-                votes = []
-            elif not votes and self.polls:
-                self.poll_votes = [0] * len(self.polls)
-            elif len(votes) != len(self.polls):
-                errors["poll_votes"] = (
-                    "Poll vote counts must match the number of poll options."
-                )
-            elif any(
-                not isinstance(vote, int) or isinstance(vote, bool) or vote < 0
-                for vote in votes
-            ):
-                errors["poll_votes"] = "Poll vote counts must be nonnegative integers."
+        elif self.post_type == "poll" and (
+            not isinstance(self.poll_length, timedelta)
+            or self.poll_length <= timedelta(0)
+        ):
+            errors["poll_length"] = "Poll length must be greater than zero."
 
         if self.status not in dict(self.STATUS_CHOICES):
             errors["status"] = "Invalid post status."
@@ -156,3 +115,25 @@ class Post(models.Model):
             if self.content
             else ""
         )
+
+
+class PollOption(models.Model):
+    post = models.ForeignKey(
+        Post, on_delete=models.CASCADE, related_name="poll_options"
+    )
+    text = models.CharField(max_length=255)
+
+    def __str__(self):
+        return self.text
+
+
+class PollVote(models.Model):
+    option = models.ForeignKey(
+        PollOption, on_delete=models.CASCADE, related_name="option_votes"
+    )
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="poll_votes")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["option", "user"], name="unique_poll_vote")
+        ]
