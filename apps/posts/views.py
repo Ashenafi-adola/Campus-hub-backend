@@ -9,8 +9,8 @@ from rest_framework.response import Response
 
 from apps.posts.permissions import IsPostAuthorOrReadOnly
 
-from .models import PollOption, PollVote, Post
-from .serializers import PollOptionSerializer, PollVoteSerializer, PostSerializer
+from .models import PollOption, PollVote, Post, SavedPost
+from .serializers import PollOptionSerializer, PostSerializer, SavedPostSerializer
 
 
 class PostViewSet(ModelViewSet):
@@ -82,3 +82,36 @@ class PollOptionViewSet(ModelViewSet):
             {"votes": vote_count, "total": vote_count},
             status=status.HTTP_200_OK,
         )
+
+
+class SavedPostViewSet(ModelViewSet):
+    permission_classes = [IsAuthenticated]
+    serializer_class = SavedPostSerializer
+    http_method_names = ["get", "post", "delete", "head", "options"]
+
+    def get_queryset(self):
+        return SavedPost.objects.filter(user=self.request.user).select_related(
+            "post",
+            "post__author",
+            "post__community",
+            "user",
+        )
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        headers = self.get_success_headers(serializer.data)
+        data = serializer.data.copy()
+        data["saved"] = True
+        return Response(data, status=status.HTTP_201_CREATED, headers=headers)
+
+    def destroy(self, request, *args, **kwargs):
+        post = Post.objects.filter(id=self.kwargs["pk"]).first()
+        instance = SavedPost.objects.filter(post=post).first()
+        if instance is not None:
+            self.perform_destroy(instance)
+        return Response(status=status.HTTP_204_NO_CONTENT)

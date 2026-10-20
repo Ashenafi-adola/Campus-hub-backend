@@ -20,10 +20,10 @@ class CommentViewSet(ModelViewSet):
             "replies"
         )
         if self.action == "list":
-            post_slug = self.request.query_params.get("post_slug")
-            if not post_slug:
+            post_id = self.request.query_params.get("post_id")
+            if not post_id:
                 return qs.none()
-            return qs.filter(parent=None, post__slug=post_slug)
+            return qs.filter(parent=None, post__id=post_id)
         return qs
 
     def perform_create(self, serializer):

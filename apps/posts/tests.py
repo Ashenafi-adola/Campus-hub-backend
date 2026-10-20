@@ -11,11 +11,12 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from apps.communities.models import Community
-from apps.posts.models import PollOption, PollVote, Post
+from apps.posts.models import PollOption, PollVote, Post, SavedPost
 from apps.posts.serializers import (
     PollOptionSerializer,
     PollVoteSerializer,
     PostSerializer,
+    SavedPostSerializer,
 )
 
 User = get_user_model()
@@ -59,6 +60,71 @@ class PostModelTests(TestCase):
 
         self.assertEqual(post.poll_length, timedelta(days=1))
         self.assertEqual(post.title, "Best study time")
+
+    def test_saved_post_has_user_and_post_reverse_relations(self):
+        post = Post.objects.create(
+            author=self.user,
+            community=self.community,
+            title="Save this post",
+            content="Useful information.",
+            post_type="discussion",
+        )
+
+        saved_post = SavedPost.objects.create(post=post, user=self.user)
+
+        self.assertEqual(self.user.saved_by.get(), saved_post)
+        self.assertEqual(post.saved_post.get(), saved_post)
+
+    def test_user_cannot_save_the_same_post_twice(self):
+        post = Post.objects.create(
+            author=self.user,
+            community=self.community,
+            title="Save only once",
+            content="Useful information.",
+            post_type="discussion",
+        )
+        SavedPost.objects.create(post=post, user=self.user)
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            SavedPost.objects.create(post=post, user=self.user)
+
+    def test_saved_post_serializer_accepts_post_id_and_returns_post_details(self):
+        post = Post.objects.create(
+            author=self.user,
+            community=self.community,
+            title="Save this post",
+            content="Useful information.",
+            post_type="discussion",
+        )
+        serializer = SavedPostSerializer(
+            data={"post_id": post.pk},
+            context={"request": type("Request", (), {"user": self.user})()},
+        )
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        saved_post = serializer.save(user=self.user)
+
+        self.assertEqual(saved_post.post, post)
+        self.assertNotIn("post_id", serializer.data)
+        self.assertEqual(serializer.data["post"]["id"], post.pk)
+        self.assertEqual(serializer.data["user"]["id"], self.user.pk)
+
+    def test_saved_post_serializer_rejects_duplicate_save(self):
+        post = Post.objects.create(
+            author=self.user,
+            community=self.community,
+            title="Save this post",
+            content="Useful information.",
+            post_type="discussion",
+        )
+        SavedPost.objects.create(post=post, user=self.user)
+        serializer = SavedPostSerializer(
+            data={"post_id": post.pk},
+            context={"request": type("Request", (), {"user": self.user})()},
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("post_id", serializer.errors)
 
     def test_poll_options_are_stored_as_related_rows(self):
         post = Post.objects.create(
@@ -523,6 +589,33 @@ class PostViewSetTests(TestCase):
         self.assertEqual(response.data["upvote"], 0)
         self.assertEqual(response.data["downvote"], 1)
         self.assertEqual(response.data["score"], -1)
+
+    def test_saved_post_endpoint_creates_for_current_user_and_blocks_updates(self):
+        self.client.force_authenticate(user=self.other_user)
+        bookmarks_url = reverse("bookmark-list")
+
+        response = self.client.post(
+            bookmarks_url,
+            {"post_id": self.post.pk},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["post"]["id"], self.post.pk)
+        self.assertEqual(response.data["user"]["id"], self.other_user.pk)
+        self.assertEqual(SavedPost.objects.get().user, self.other_user)
+
+        update_response = self.client.patch(
+            reverse("bookmark-detail", args=[response.data["id"]]),
+            {"post_id": self.post.pk},
+            format="json",
+        )
+        self.assertEqual(
+            update_response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED
+        )
+
+        self.client.force_authenticate(user=self.author)
+        self.assertEqual(self.client.get(bookmarks_url).data, [])
 
     def test_poll_vote_can_be_toggled_off_and_back_on(self):
         poll = Post.objects.create(

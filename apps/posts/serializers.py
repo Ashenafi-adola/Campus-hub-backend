@@ -9,7 +9,7 @@ from apps.accounts.serializers import CurrentUserSerializer
 from apps.communities.models import Community
 from apps.communities.serializers import CommunitySerializer
 
-from .models import PollOption, PollVote, Post
+from .models import PollOption, PollVote, Post, SavedPost
 
 
 class PostSerializer(serializers.ModelSerializer):
@@ -28,6 +28,7 @@ class PostSerializer(serializers.ModelSerializer):
     excerpt = serializers.SerializerMethodField()
     comment_count = serializers.SerializerMethodField()
     images = serializers.SerializerMethodField()
+    is_saved = serializers.SerializerMethodField()
     polls = serializers.ListField(
         child=serializers.CharField(),
         required=False,
@@ -60,6 +61,7 @@ class PostSerializer(serializers.ModelSerializer):
             "excerpt",
             "comment_count",
             "tags",
+            "is_saved",
         ]
 
         read_only_fields: ClassVar[list[str]] = [
@@ -75,6 +77,7 @@ class PostSerializer(serializers.ModelSerializer):
             "images",
             "comment_count",
             "community_id",
+            "is_saved",
         ]
         extra_kwargs = {
             "image1": {"write_only": True},
@@ -82,6 +85,12 @@ class PostSerializer(serializers.ModelSerializer):
             "image3": {"write_only": True},
             "image4": {"write_only": True},
         }
+
+    def get_is_saved(self, obj):
+        request = self.context.get("request")
+        if request is None:
+            return False
+        return obj.saved_post.filter(user=request.user).exists()
 
     def get_author(self, obj):
         return CurrentUserSerializer(
@@ -207,3 +216,47 @@ class PollVoteSerializer(serializers.ModelSerializer):
     class Meta:
         model = PollVote
         fields = ["id", "user", "option"]
+
+
+class SavedPostSerializer(serializers.ModelSerializer):
+    post = serializers.SerializerMethodField()
+    post_id = serializers.PrimaryKeyRelatedField(
+        source="post",
+        queryset=Post.objects.all(),
+        write_only=True,
+    )
+    user = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SavedPost
+        fields = [
+            "id",
+            "post",
+            "post_id",
+            "user",
+            "created_at",
+        ]
+
+        read_only_fields = ["user", "created_at"]
+
+    def validate_post_id(self, post):
+        request = self.context.get("request")
+        if (
+            request is not None
+            and request.user.is_authenticated
+            and SavedPost.objects.filter(user=request.user, post=post).exists()
+        ):
+            raise serializers.ValidationError("This post is already saved.")
+        return post
+
+    def get_user(self, obj):
+        return CurrentUserSerializer(
+            obj.user,
+            context=self.context,
+        ).data
+
+    def get_post(self, obj):
+        return PostSerializer(
+            obj.post,
+            context=self.context,
+        ).data
