@@ -4,7 +4,6 @@ from django.contrib.auth import get_user_model
 from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.utils.text import slugify
 
 User = get_user_model()
 
@@ -56,7 +55,6 @@ class Post(models.Model):
         choices=STATUS_CHOICES,
         default="published",
     )
-    slug = models.SlugField(blank=True, unique=True)
     upvote = models.ManyToManyField(User, related_name="upvoters")
     downvote = models.ManyToManyField(User, related_name="downvoters")
     tags = ArrayField(
@@ -103,8 +101,6 @@ class Post(models.Model):
 
     def save(self, *args, **kwargs):
         self.clean()
-        if not self.slug:
-            self.slug = slugify(self.title)
         self.full_clean()
         super().save(*args, **kwargs)
 

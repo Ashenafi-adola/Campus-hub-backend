@@ -28,7 +28,11 @@ class PostSerializer(serializers.ModelSerializer):
     excerpt = serializers.SerializerMethodField()
     comment_count = serializers.SerializerMethodField()
     images = serializers.SerializerMethodField()
-    polls = serializers.SerializerMethodField()
+    polls = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        write_only=True,
+    )
 
     class Meta:
         model = Post
@@ -37,7 +41,6 @@ class PostSerializer(serializers.ModelSerializer):
             "author",
             "content",
             "title",
-            "slug",
             "post_type",
             "image1",
             "image2",
@@ -62,7 +65,6 @@ class PostSerializer(serializers.ModelSerializer):
         read_only_fields: ClassVar[list[str]] = [
             "author",
             "community",
-            "slug",
             "score",
             "upvote",
             "downvote",
@@ -98,6 +100,19 @@ class PostSerializer(serializers.ModelSerializer):
             many=True,
             context=self.context,
         ).data
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        representation["polls"] = self.get_polls(instance)
+        return representation
+
+    def create(self, validated_data):
+        poll_texts = validated_data.pop("polls", [])
+        post = super().create(validated_data)
+        PollOption.objects.bulk_create(
+            [PollOption(post=post, text=text) for text in poll_texts]
+        )
+        return post
 
     def get_community(self, obj):
         return CommunitySerializer(

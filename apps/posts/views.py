@@ -16,7 +16,6 @@ from .serializers import PollOptionSerializer, PollVoteSerializer, PostSerialize
 class PostViewSet(ModelViewSet):
     permission_classes = [IsAuthenticatedOrReadOnly, IsPostAuthorOrReadOnly]
     serializer_class = PostSerializer
-    lookup_field = "slug"
 
     def get_permissions(self):
         my_posts = self.request.query_params.get("my_posts", "").lower()
@@ -46,12 +45,12 @@ class PostViewSet(ModelViewSet):
         return Response(self.get_serializer(post).data)
 
     @action(methods=["POST"], detail=True, permission_classes=[IsAuthenticated])
-    def upvote(self, request, slug=None):
+    def upvote(self, request, pk=None):
         post = self.get_object()
         return self._toggle_vote(post, request.user, "upvote", "downvote")
 
     @action(methods=["POST"], detail=True, permission_classes=[IsAuthenticated])
-    def downvote(self, request, slug=None):
+    def downvote(self, request, pk=None):
         post = self.get_object()
         return self._toggle_vote(post, request.user, "downvote", "upvote")
 

@@ -4,6 +4,7 @@ from datetime import timedelta
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.http import QueryDict
 from django.test import TestCase
 from django.urls import reverse
 from rest_framework import status
@@ -34,18 +35,6 @@ class PostModelTests(TestCase):
             creator=self.user,
         )
 
-    def test_post_generates_slug_from_title(self):
-        post = Post.objects.create(
-            author=self.user,
-            community=self.community,
-            title="AI and Machine Learning Weekly",
-            content="This week we discussed ML ideas.",
-            post_type="question",
-            status="published",
-        )
-
-        self.assertEqual(post.slug, "ai-and-machine-learning-weekly")
-
     def test_question_title_is_normalized_once(self):
         post = Post.objects.create(
             author=self.user,
@@ -54,11 +43,10 @@ class PostModelTests(TestCase):
             content="Looking for a quiet place.",
             post_type="question",
         )
-
         post.save()
-
+        post.save()
         self.assertEqual(post.title, "Where to study?")
-        self.assertEqual(post.slug, "where-to-study")
+        self.assertEqual(post.title, "Where to study?")
 
     def test_poll_post_accepts_positive_duration(self):
         post = Post.objects.create(
@@ -237,7 +225,7 @@ class PostSerializerTests(TestCase):
         self.assertEqual(serializer.validated_data["title"], "Study group")
         self.assertEqual(serializer.validated_data["content"], "Let's meet.")
 
-    def test_slug_is_read_only(self):
+    def test_slug_is_not_in_post_serializer(self):
         serializer = PostSerializer(
             data={
                 "title": "Study group",
@@ -249,6 +237,37 @@ class PostSerializerTests(TestCase):
 
         self.assertTrue(serializer.is_valid(), serializer.errors)
         self.assertNotIn("slug", serializer.validated_data)
+        self.assertNotIn("slug", serializer.fields)
+
+    def test_post_serializer_accepts_indexed_poll_options_and_returns_details(self):
+        user = User.objects.get(username="serializer")
+        data = QueryDict("", mutable=True)
+        data.update(
+            {
+                "title": "Best study time",
+                "content": "Choose an option",
+                "post_type": "poll",
+                "poll_length": "1 00:00:00",
+                "community_id": str(self.community.id),
+                "polls[0]": " Morning ",
+                "polls[1]": "Evening",
+            }
+        )
+        serializer = PostSerializer(data=data)
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(serializer.validated_data["polls"], ["Morning", "Evening"])
+
+        post = serializer.save(author=user)
+
+        self.assertEqual(
+            list(post.poll_options.values_list("text", flat=True)),
+            ["Morning", "Evening"],
+        )
+        self.assertEqual(
+            [option["text"] for option in serializer.data["polls"]],
+            ["Morning", "Evening"],
+        )
 
     def test_images_are_returned_as_json_serializable_urls(self):
         post = Post(image1="posts/image/photo.jpg")
@@ -449,7 +468,7 @@ class PostViewSetTests(TestCase):
 
     def test_only_author_can_update_or_delete_post(self):
         self.client.force_authenticate(user=self.other_user)
-        detail_url = reverse("post-detail", args=[self.post.slug])
+        detail_url = reverse("post-detail", args=[self.post.pk])
 
         update_response = self.client.patch(
             detail_url,
@@ -465,7 +484,7 @@ class PostViewSetTests(TestCase):
 
     def test_upvote_can_be_added_and_toggled_off(self):
         self.client.force_authenticate(user=self.other_user)
-        upvote_url = reverse("post-upvote", args=[self.post.slug])
+        upvote_url = reverse("post-upvote", args=[self.post.pk])
 
         added_response = self.client.post(upvote_url)
         self.assertEqual(added_response.status_code, status.HTTP_200_OK)
@@ -483,7 +502,7 @@ class PostViewSetTests(TestCase):
     def test_switching_vote_removes_opposite_vote(self):
         self.client.force_authenticate(user=self.other_user)
         self.post.downvote.add(self.other_user)
-        upvote_url = reverse("post-upvote", args=[self.post.slug])
+        upvote_url = reverse("post-upvote", args=[self.post.pk])
 
         response = self.client.post(upvote_url)
 
@@ -496,7 +515,7 @@ class PostViewSetTests(TestCase):
 
     def test_downvote_returns_updated_counts(self):
         self.client.force_authenticate(user=self.other_user)
-        downvote_url = reverse("post-downvote", args=[self.post.slug])
+        downvote_url = reverse("post-downvote", args=[self.post.pk])
 
         response = self.client.post(downvote_url)
 

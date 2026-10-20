@@ -29,8 +29,7 @@ class PostAdmin(admin.ModelAdmin):
         "created_at",
         "updated_at",
         "status",
-        "slug",
     )
     list_filter = ("community", "post_type", "created_at", "status")
     search_fields = ("title", "content", "author__username", "author__email")
-    readonly_fields = ("slug", "created_at", "updated_at")
+    readonly_fields = ("created_at", "updated_at")

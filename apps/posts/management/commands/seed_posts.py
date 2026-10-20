@@ -1,7 +1,6 @@
 from typing import ClassVar
 
 from django.core.management.base import BaseCommand, CommandError
-from django.utils.text import slugify
 
 from apps.communities.models import Community
 from apps.posts.models import Post
@@ -174,11 +173,10 @@ class Command(BaseCommand):
         for index, (title, post_type, content) in enumerate(self.posts):
             community = communities[index % len(communities)]
             _, created = Post.objects.get_or_create(
-                slug=slugify(title),
+                title=title,
+                community=community,
                 defaults={
                     "author": community.creator,
-                    "community": community,
-                    "title": title,
                     "post_type": post_type,
                     "content": content,
                 },
