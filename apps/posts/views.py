@@ -1,3 +1,4 @@
+from rest_framework import status
 from rest_framework.permissions import (
     IsAuthenticatedOrReadOnly,
     IsAuthenticated,
@@ -8,8 +9,8 @@ from rest_framework.response import Response
 
 from apps.posts.permissions import IsPostAuthorOrReadOnly
 
-from .models import Post
-from .serializers import PostSerializer
+from .models import PollOption, PollVote, Post
+from .serializers import PollOptionSerializer, PollVoteSerializer, PostSerializer
 
 
 class PostViewSet(ModelViewSet):
@@ -53,3 +54,32 @@ class PostViewSet(ModelViewSet):
     def downvote(self, request, slug=None):
         post = self.get_object()
         return self._toggle_vote(post, request.user, "downvote", "upvote")
+
+
+class PollOptionViewSet(ModelViewSet):
+    permission_classes = [IsAuthenticated]
+    serializer_class = PollOptionSerializer
+    queryset = PollOption.objects.all()
+
+    @action(detail=True, methods=["post"])
+    def vote(self, request, pk=None):
+        poll_option = self.get_object()
+        vote = PollVote.objects.filter(
+            option__post=poll_option.post,
+            user=request.user,
+        ).first()
+        if vote is None:
+            PollVote.objects.create(option=poll_option, user=request.user)
+        elif vote.option == poll_option:
+            vote.is_active = not vote.is_active
+            vote.save(update_fields=["is_active"])
+        else:
+            vote.is_active = True
+            vote.option = poll_option
+            vote.save(update_fields=["is_active", "option"])
+
+        vote_count = poll_option.option_votes.filter(is_active=True).count()
+        return Response(
+            {"votes": vote_count, "total": vote_count},
+            status=status.HTTP_200_OK,
+        )

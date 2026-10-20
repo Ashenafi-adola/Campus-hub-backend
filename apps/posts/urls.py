@@ -5,5 +5,6 @@ from . import views
 
 router = DefaultRouter()
 router.register("posts", views.PostViewSet, basename="post")
+router.register("polls", views.PollOptionViewSet, basename="poll")
 
 urlpatterns = [path("", include(router.urls))]

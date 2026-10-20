@@ -179,13 +179,13 @@ class PollOptionSerializer(serializers.ModelSerializer):
         fields = ["id", "post", "text", "option_votes", "voted"]
 
     def get_option_votes(self, obj):
-        return obj.option_votes.count()
+        return obj.option_votes.filter(is_active=True).count()
 
     def get_voted(self, obj):
         request = self.context.get("request")
         if request is None or not getattr(request.user, "is_authenticated", False):
             return False
-        return obj.option_votes.filter(user=request.user).exists()
+        return obj.option_votes.filter(user=request.user, is_active=True).exists()
 
 
 class PollVoteSerializer(serializers.ModelSerializer):

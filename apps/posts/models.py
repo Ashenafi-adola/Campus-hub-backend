@@ -132,6 +132,7 @@ class PollVote(models.Model):
         PollOption, on_delete=models.CASCADE, related_name="option_votes"
     )
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="poll_votes")
+    is_active = models.BooleanField(default=True)
 
     class Meta:
         constraints = [

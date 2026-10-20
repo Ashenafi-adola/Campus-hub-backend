@@ -304,6 +304,14 @@ class PostSerializerTests(TestCase):
         self.assertEqual(serializer.data["option_votes"], 1)
         self.assertTrue(serializer.data["voted"])
 
+        PollVote.objects.filter(option=option, user=voter).update(is_active=False)
+        serializer = PollOptionSerializer(
+            option,
+            context={"request": type("Request", (), {"user": voter})()},
+        )
+        self.assertEqual(serializer.data["option_votes"], 0)
+        self.assertFalse(serializer.data["voted"])
+
     def test_poll_option_serializer_returns_false_for_anonymous_or_missing_request(
         self,
     ):
@@ -496,3 +504,53 @@ class PostViewSetTests(TestCase):
         self.assertEqual(response.data["upvote"], 0)
         self.assertEqual(response.data["downvote"], 1)
         self.assertEqual(response.data["score"], -1)
+
+    def test_poll_vote_can_be_toggled_off_and_back_on(self):
+        poll = Post.objects.create(
+            author=self.author,
+            community=self.community,
+            title="Best study time",
+            post_type="poll",
+            poll_length=timedelta(days=1),
+        )
+        option = PollOption.objects.create(post=poll, text="Morning")
+        self.client.force_authenticate(user=self.other_user)
+        vote_url = reverse("poll-vote", args=[option.id])
+
+        for expected_votes in (1, 0, 1):
+            response = self.client.post(vote_url)
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(response.data["votes"], expected_votes)
+            self.assertEqual(response.data["total"], expected_votes)
+
+        vote = PollVote.objects.get(option=option, user=self.other_user)
+        self.assertTrue(vote.is_active)
+
+    def test_poll_vote_switches_to_another_option(self):
+        poll = Post.objects.create(
+            author=self.author,
+            community=self.community,
+            title="Best study time",
+            post_type="poll",
+            poll_length=timedelta(days=1),
+        )
+        morning = PollOption.objects.create(post=poll, text="Morning")
+        evening = PollOption.objects.create(post=poll, text="Evening")
+        PollVote.objects.create(option=morning, user=self.other_user)
+        self.client.force_authenticate(user=self.other_user)
+
+        response = self.client.post(reverse("poll-vote", args=[evening.id]))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["votes"], 1)
+        self.assertEqual(
+            PollVote.objects.get(option__post=poll, user=self.other_user).option,
+            evening,
+        )
+
+    def test_voting_for_unknown_poll_option_returns_404(self):
+        self.client.force_authenticate(user=self.other_user)
+
+        response = self.client.post(reverse("poll-vote", args=[999999]))
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
