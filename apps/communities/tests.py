@@ -316,6 +316,7 @@ class CommunityViewSetTests(APITestCase):
             status="published",
         )
 
+        self.client.force_authenticate(user=self.creator)
         url = reverse("communities-detail", args=[community.slug])
         response = self.client.get(url)
 
