@@ -7,7 +7,10 @@ from rest_framework.viewsets import ModelViewSet
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
+from django.core.cache import cache
+
 from apps.posts.permissions import IsPostAuthorOrReadOnly
+from apps.posts.services import _list_cache_key, invalidate_community_list_cache
 
 from .models import PollOption, PollVote, Post, SavedPost
 from .serializers import PollOptionSerializer, PostSerializer, SavedPostSerializer
@@ -31,8 +34,27 @@ class PostViewSet(ModelViewSet):
         qs.order_by("created_at")
         return qs
 
+    def list(self, request, *args, **kwargs):
+        key = _list_cache_key(request=request)
+        data = cache.get(key)
+        if data is not None:  # an empty list is a valid cached value
+            return Response(data)
+
+        response = super().list(request, *args, **kwargs)
+        cache.set(key, response.data, 30)
+        return response
+
     def perform_create(self, serializer):
         serializer.save(author=self.request.user)
+        invalidate_community_list_cache()
+
+    def perform_update(self, serializer):
+        serializer.save()
+        invalidate_community_list_cache()
+
+    def perform_destroy(self, instance):
+        instance.delete()
+        invalidate_community_list_cache()
 
     def _toggle_vote(self, post, user, vote_field, opposite_vote_field):
         votes = getattr(post, vote_field)

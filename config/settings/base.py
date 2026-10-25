@@ -71,6 +71,10 @@ CORS_ALLOWED_ORIGINS = env.list(
     default=[],
 )
 
+CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
+
+CORS_ALLOW_CREDENTIALS = True
+
 REDIS_URL = env(
     "REDIS_URL",
     default="redis://localhost:6379/0",

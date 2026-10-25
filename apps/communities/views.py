@@ -1,13 +1,25 @@
+import hashlib
+import uuid
+
+from django.core.cache import cache
+from django.db import transaction
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
-from .models import Community, CommunityMember, Category
+
+from apps.communities.services import (
+    COMMUNITY_LIST_CACHE_TTL,
+    invalidate_community_list_cache,
+)
+from apps.posts.services import _list_cache_key
+
+from .models import Category, Community, CommunityMember
 from .serializers import (
-    CommunitySerializer,
-    CommunityDetailSerializer,
     CategorySerializer,
+    CommunityDetailSerializer,
+    CommunitySerializer,
 )
 
 
@@ -21,19 +33,23 @@ class CategoryViewSet(ModelViewSet):
 class CommunityViewSet(ModelViewSet):
     permission_classes = [IsAuthenticatedOrReadOnly]
     serializer_class = CommunitySerializer
-
     lookup_field = "slug"
 
+    def _wants_my_communities(self) -> bool:
+        if self.action != "list":
+            return False
+        value = self.request.query_params.get("my_communities", "").lower()
+        return value in {"true", "1"}
+
     def get_permissions(self):
-        my_communities = self.request.query_params.get("my_communities", "").lower()
-        if self.action == "list" and my_communities in {"true", "1"}:
+        if self._wants_my_communities():
             return [IsAuthenticated()]
         return super().get_permissions()
 
     def get_queryset(self):
-        qs = Community.objects.select_related("creator", "category").all()
-        my_communities = self.request.query_params.get("my_communities", "").lower()
-        if my_communities in {"true", "1"}:
+        # Always build a fresh queryset. Never cache querysets themselves.
+        qs = Community.objects.select_related("creator", "category")
+        if self._wants_my_communities():
             qs = qs.filter(
                 members__user=self.request.user,
                 members__is_active=True,
@@ -45,6 +61,18 @@ class CommunityViewSet(ModelViewSet):
             return CommunityDetailSerializer
         return CommunitySerializer
 
+    # ------------------------------------------------------------------ caching
+
+    def list(self, request, *args, **kwargs):
+        key = _list_cache_key(request=request)
+        data = cache.get(key)
+        if data is not None:  # an empty list is a valid cached value
+            return Response(data)
+
+        response = super().list(request, *args, **kwargs)
+        cache.set(key, response.data, COMMUNITY_LIST_CACHE_TTL)
+        return response
+
     def perform_create(self, serializer):
         community = serializer.save(creator=self.request.user)
 
@@ -53,6 +81,17 @@ class CommunityViewSet(ModelViewSet):
             user=self.request.user,
             defaults={"role": "admin", "is_active": True},
         )
+        invalidate_community_list_cache()
+
+    def perform_update(self, serializer):
+        serializer.save()
+        invalidate_community_list_cache()
+
+    def perform_destroy(self, instance):
+        instance.delete()
+        invalidate_community_list_cache()
+
+    # ------------------------------------------------------------------ actions
 
     @action(detail=True, methods=["post"], permission_classes=[IsAuthenticated])
     def join(self, request, slug=None):
@@ -75,6 +114,7 @@ class CommunityViewSet(ModelViewSet):
             membership.role = "member"
             membership.save(update_fields=["is_active", "role"])
 
+        invalidate_community_list_cache()
         return Response(
             {"status": "joined", "role": membership.role, "is_member": True},
             status=status.HTTP_200_OK,
@@ -100,6 +140,7 @@ class CommunityViewSet(ModelViewSet):
         membership.is_active = False
         membership.save(update_fields=["is_active"])
 
+        invalidate_community_list_cache()
         return Response(
             {"status": "left", "is_member": False}, status=status.HTTP_200_OK
         )
