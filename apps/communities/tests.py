@@ -248,9 +248,9 @@ class CommunitySerializerTests(TestCase):
             community=self.community,
             user=self.member,
         ).update(is_active=False)
-        memberships = CommunityMember.objects.filter(
-            community=self.community
-        ).order_by("id")
+        memberships = CommunityMember.objects.filter(community=self.community).order_by(
+            "id"
+        )
 
         data = CommunityMemberSerializer(memberships, many=True).data
 
