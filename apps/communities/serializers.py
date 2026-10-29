@@ -3,7 +3,7 @@ from rest_framework import serializers
 from apps.accounts.serializers import CurrentUserSerializer
 from apps.posts.models import Post
 
-from .models import Community, Category
+from .models import Community, Category, CommunityMember
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -81,9 +81,11 @@ class CommunitySerializer(serializers.ModelSerializer):
 class CommunityDetailSerializer(serializers.Serializer):
     community = serializers.SerializerMethodField()
     posts = serializers.SerializerMethodField()
+    members = serializers.SerializerMethodField()
 
     class Meta:
-        fields = ["community", "posts"]
+        fields = ["community", "posts", "members"]
+        read_only_fields = ["members", "posts", "community"]
 
     def get_community(self, obj):
         return CommunitySerializer(obj, context=self.context).data
@@ -93,3 +95,28 @@ class CommunityDetailSerializer(serializers.Serializer):
 
         posts = Post.objects.filter(community=obj)
         return PostSerializer(posts, many=True, context=self.context).data
+
+    def get_members(self, obj):
+        return CommunityMemberSerializer(
+            obj.members.all(),
+            many=True,
+            context=self.context
+        ).data
+
+class CommunityMemberSerializer(serializers.ModelSerializer):
+    user = serializers.SerializerMethodField()
+    class Meta:
+        model = CommunityMember
+        fields = [
+            "id",
+            "user",
+            "role",
+            "joined_at",
+            "is_active",
+        ]
+
+    def get_user(self, obj):
+        return CurrentUserSerializer(
+            obj.user,
+            context=self.context
+        ).data

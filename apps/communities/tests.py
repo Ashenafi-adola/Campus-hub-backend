@@ -7,7 +7,11 @@ from django.urls import reverse
 from rest_framework.test import APIClient, APIRequestFactory, APITestCase
 
 from apps.communities.models import Category, Community, CommunityMember
-from apps.communities.serializers import CommunityDetailSerializer, CommunitySerializer
+from apps.communities.serializers import (
+    CommunityDetailSerializer,
+    CommunityMemberSerializer,
+    CommunitySerializer,
+)
 
 User = get_user_model()
 
@@ -215,6 +219,47 @@ class CommunitySerializerTests(TestCase):
             ["Second Post", "First Post"],
         )
         self.assertEqual(data["posts"][0]["community"]["id"], self.community.id)
+
+    def test_member_serializer_returns_membership_and_nested_user_fields(self):
+        membership = CommunityMember.objects.get(
+            community=self.community,
+            user=self.member,
+        )
+
+        data = CommunityMemberSerializer(membership).data
+
+        self.assertEqual(
+            set(data),
+            {"id", "user", "role", "joined_at", "is_active"},
+        )
+        self.assertEqual(data["id"], membership.id)
+        self.assertEqual(data["role"], "member")
+        self.assertTrue(data["is_active"])
+        self.assertTrue(data["joined_at"])
+        self.assertEqual(data["user"]["id"], self.member.id)
+        self.assertEqual(data["user"]["username"], self.member.username)
+        self.assertEqual(data["user"]["email"], self.member.email)
+        self.assertIn("is_verified", data["user"])
+        self.assertIn("avatar", data["user"])
+        self.assertNotIn("password", data["user"])
+
+    def test_member_serializer_supports_multiple_memberships(self):
+        CommunityMember.objects.filter(
+            community=self.community,
+            user=self.member,
+        ).update(is_active=False)
+        memberships = CommunityMember.objects.filter(
+            community=self.community
+        ).order_by("id")
+
+        data = CommunityMemberSerializer(memberships, many=True).data
+
+        self.assertEqual(len(data), 2)
+        self.assertEqual(
+            [member["user"]["username"] for member in data],
+            ["creator", "member"],
+        )
+        self.assertEqual([member["is_active"] for member in data], [True, False])
 
 
 class CommunityViewSetTests(APITestCase):
