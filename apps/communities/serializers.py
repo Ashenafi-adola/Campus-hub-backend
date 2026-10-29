@@ -98,13 +98,13 @@ class CommunityDetailSerializer(serializers.Serializer):
 
     def get_members(self, obj):
         return CommunityMemberSerializer(
-            obj.members.all(),
-            many=True,
-            context=self.context
+            obj.members.all(), many=True, context=self.context
         ).data
+
 
 class CommunityMemberSerializer(serializers.ModelSerializer):
     user = serializers.SerializerMethodField()
+
     class Meta:
         model = CommunityMember
         fields = [
@@ -116,7 +116,4 @@ class CommunityMemberSerializer(serializers.ModelSerializer):
         ]
 
     def get_user(self, obj):
-        return CurrentUserSerializer(
-            obj.user,
-            context=self.context
-        ).data
+        return CurrentUserSerializer(obj.user, context=self.context).data
