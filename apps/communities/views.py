@@ -11,9 +11,9 @@ from rest_framework.viewsets import ModelViewSet
 
 from apps.communities.services import (
     COMMUNITY_LIST_CACHE_TTL,
+    _list_cache_key,
     invalidate_community_list_cache,
 )
-from apps.posts.services import _list_cache_key
 
 from .models import Category, Community, CommunityMember
 from .serializers import (

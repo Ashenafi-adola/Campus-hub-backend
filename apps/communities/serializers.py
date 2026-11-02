@@ -98,7 +98,7 @@ class CommunityDetailSerializer(serializers.Serializer):
 
     def get_members(self, obj):
         return CommunityMemberSerializer(
-            obj.members.all(), many=True, context=self.context
+            obj.members.filter(is_active=True), many=True, context=self.context
         ).data
 
 

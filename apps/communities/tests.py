@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient, APIRequestFactory, APITestCase
 
@@ -22,13 +22,11 @@ class CommunityModelTests(TestCase):
             email="creator@example.com",
             username="creator",
             password="secret123",
-            bio="Creator bio",
         )
         self.member = User.objects.create_user(
             email="member@example.com",
             username="member",
             password="secret123",
-            bio="Member bio",
         )
 
     def test_community_slug_is_generated_from_name(self):
@@ -116,13 +114,11 @@ class CommunitySerializerTests(TestCase):
             email="creator@example.com",
             username="creator",
             password="secret123",
-            bio="Creator bio",
         )
         self.member = User.objects.create_user(
             email="member@example.com",
             username="member",
             password="secret123",
-            bio="Member bio",
         )
         self.community = Community.objects.create(
             name="AI Club",
@@ -240,7 +236,7 @@ class CommunitySerializerTests(TestCase):
         self.assertEqual(data["user"]["username"], self.member.username)
         self.assertEqual(data["user"]["email"], self.member.email)
         self.assertIn("is_verified", data["user"])
-        self.assertIn("avatar", data["user"])
+        self.assertIn("avatar", data["user"]["profile"])
         self.assertNotIn("password", data["user"])
 
     def test_member_serializer_supports_multiple_memberships(self):
@@ -269,13 +265,11 @@ class CommunityViewSetTests(APITestCase):
             email="creator@example.com",
             username="creator",
             password="secret123",
-            bio="Creator bio",
         )
         self.member = User.objects.create_user(
             email="member@example.com",
             username="member",
             password="secret123",
-            bio="Member bio",
         )
 
     def test_create_community_sets_creator_and_admin_membership(self):
@@ -495,3 +489,44 @@ class CommunityViewSetTests(APITestCase):
         membership.refresh_from_db()
         self.assertFalse(membership.is_active)
         self.assertEqual(response.data["status"], "left")
+
+    @override_settings(
+        CACHES={
+            "default": {
+                "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            }
+        }
+    )
+    def test_join_and_leave_invalidate_cached_my_communities_list(self):
+        community = Community.objects.create(
+            name="Design Society",
+            description="Design students collaborating on projects.",
+            creator=self.creator,
+        )
+        self.client.force_authenticate(user=self.member)
+        list_url = reverse("communities-list")
+        list_params = {"my_communities": "true"}
+
+        initial_response = self.client.get(list_url, list_params)
+        self.assertEqual(initial_response.data, [])
+
+        with self.captureOnCommitCallbacks(execute=True):
+            join_response = self.client.post(
+                reverse("communities-join", args=[community.slug])
+            )
+
+        self.assertEqual(join_response.status_code, 200)
+        joined_response = self.client.get(list_url, list_params)
+        self.assertEqual(
+            [item["id"] for item in joined_response.data],
+            [community.id],
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            leave_response = self.client.post(
+                reverse("communities-leave", args=[community.slug])
+            )
+
+        self.assertEqual(leave_response.status_code, 200)
+        left_response = self.client.get(list_url, list_params)
+        self.assertEqual(left_response.data, [])

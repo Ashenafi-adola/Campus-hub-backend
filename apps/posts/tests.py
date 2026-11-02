@@ -28,7 +28,6 @@ class PostModelTests(TestCase):
             email="author@example.com",
             username="author",
             password="secret123",
-            bio="Test author bio",
         )
         self.community = Community.objects.create(
             name="Campus Tech Circle",

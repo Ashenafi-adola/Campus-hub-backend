@@ -62,6 +62,7 @@ class PostSerializer(serializers.ModelSerializer):
             "comment_count",
             "tags",
             "is_saved",
+            "answered",
         ]
 
         read_only_fields: ClassVar[list[str]] = [
@@ -78,6 +79,7 @@ class PostSerializer(serializers.ModelSerializer):
             "comment_count",
             "community_id",
             "is_saved",
+            "answered",
         ]
         extra_kwargs = {
             "image1": {"write_only": True},

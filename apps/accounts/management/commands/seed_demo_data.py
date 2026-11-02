@@ -3,7 +3,7 @@ from django.contrib.auth.hashers import make_password
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from apps.accounts.models import EmailVerificationOTP
+from apps.accounts.models import EmailVerificationOTP, UserProfile, UserSettings
 from apps.comments.models import Comment
 from apps.communities.models import Category, Community, CommunityMember
 from apps.posts.models import Post
@@ -138,9 +138,6 @@ class Command(BaseCommand):
                 email=f"{username}@example.edu",
                 defaults={
                     "username": username,
-                    "first_name": first_name,
-                    "last_name": last_name,
-                    "bio": bio,
                     "is_verified": True,
                 },
             )
@@ -148,6 +145,16 @@ class Command(BaseCommand):
                 user.set_password("CampusHubDemo2026!")
                 user.save(update_fields=["password"])
             users.append(user)
+
+            UserProfile.objects.get_or_create(
+                user=user,
+                defaults={
+                    "first_name": first_name,
+                    "last_name": last_name,
+                    "bio": bio,
+                },
+            )
+            UserSettings.objects.get_or_create(user=user)
 
             EmailVerificationOTP.objects.get_or_create(
                 user=user,
@@ -322,7 +329,7 @@ class Command(BaseCommand):
             ),
             (
                 "Compost pilot: volunteers wanted",
-                "link",
+                "question",
                 "The sustainability office is looking for students to help run a four-week compost pilot in the dining hall. Orientation is Thursday at 4 pm in the student union.",
                 ["sustainability", "volunteering", "campus"],
             ),
@@ -352,7 +359,7 @@ class Command(BaseCommand):
             ),
             (
                 "A visual way to think about eigenvectors",
-                "link",
+                "discussion",
                 "I found a clear interactive explanation that helped the geometry click for me. What resources have made abstract linear algebra topics feel more intuitive?",
                 ["physics", "mathematics", "study-resources"],
             ),
@@ -364,7 +371,7 @@ class Command(BaseCommand):
             ),
             (
                 "Photo walk: old campus and new buildings",
-                "image",
+                "discussion",
                 "A few of us are taking a relaxed photo walk on Saturday morning, starting by the clock tower. All cameras and experience levels welcome.",
                 ["photography", "campus", "meetup"],
             ),
@@ -384,21 +391,14 @@ class Command(BaseCommand):
         posts = []
         for index, (title, post_type, content, tags) in enumerate(records):
             community = communities[index % len(communities)]
-            post, _ = Post.objects.get_or_create(
-                slug=title.lower()
-                .replace("?", "")
-                .replace(":", "")
-                .replace("'", "")
-                .replace(" ", "-"),
-                defaults={
-                    "author": users[(index + 2) % len(users)],
-                    "community": community,
-                    "title": title,
-                    "content": content,
-                    "post_type": post_type,
-                    "status": "published",
-                    "tags": tags,
-                },
+            post = Post.objects.create(
+                    author= users[(index + 2) % len(users)],
+                    community= community,
+                    title= title,
+                    content= content,
+                    post_type= post_type,
+                    status= "published",
+                    tags= tags,
             )
             if post.tags != tags:
                 post.tags = tags
