@@ -111,7 +111,7 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             profile.first_name = first_name
             profile.last_name = last_name
             profile.save(update_fields=["first_name", "last_name", "updated_at"])
-            
+
         return user
 
 

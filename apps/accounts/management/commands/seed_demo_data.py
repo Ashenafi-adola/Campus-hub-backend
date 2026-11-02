@@ -392,13 +392,13 @@ class Command(BaseCommand):
         for index, (title, post_type, content, tags) in enumerate(records):
             community = communities[index % len(communities)]
             post = Post.objects.create(
-                    author= users[(index + 2) % len(users)],
-                    community= community,
-                    title= title,
-                    content= content,
-                    post_type= post_type,
-                    status= "published",
-                    tags= tags,
+                author=users[(index + 2) % len(users)],
+                community=community,
+                title=title,
+                content=content,
+                post_type=post_type,
+                status="published",
+                tags=tags,
             )
             if post.tags != tags:
                 post.tags = tags
