@@ -1,10 +1,12 @@
 from datetime import timedelta
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.core.cache import cache
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.test import APIClient
+from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import (
     EmailVerificationOTP,
@@ -12,40 +14,88 @@ from .models import (
     OTPExpiredError,
     OTPInvalidError,
     User,
+    UserProfile,
+    UserSettings,
 )
-from .serializers import UserRegistrationSerializer
+from .serializers import CurrentUserSerializer, UserRegistrationSerializer
+from .tokens import PasswordResetToken
 from .utils import send_otp
+from .views import (
+    ConfirmPasswordResetView,
+    CreateUserAPIView,
+    GetCurrentUserAPIView,
+    LogoutView,
+    RequestPasswordResetView,
+    VerifyEmailAPIView,
+)
+
+PASSWORD = "Str0ng-Pass-9271"
+NEW_PASSWORD = "An0ther-Str0ng-Pass-4408"
+
+# Pin the validators so these tests don't depend on the project's settings.
+PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+
+def make_user(email="user@example.com", username="user", password=PASSWORD, **extra):
+    return User.objects.create_user(
+        email=email, username=username, password=password, **extra
+    )
+
+
+class ViewTestCase(TestCase):
+    """Calls views directly, so the tests don't depend on URL names."""
+
+    def setUp(self):
+        # Throttle counters live in the cache; start every test clean.
+        cache.clear()
+        self.factory = APIRequestFactory()
+
+    def post(self, view, data, user=None):
+        request = self.factory.post("/", data, format="json")
+        if user is not None:
+            force_authenticate(request, user=user)
+        return view.as_view()(request)
+
+    def get(self, view, user=None):
+        request = self.factory.get("/")
+        if user is not None:
+            force_authenticate(request, user=user)
+        return view.as_view()(request)
+
+
+# --------------------------------------------------------------------------- #
+#  Models                                                                     #
+# --------------------------------------------------------------------------- #
 
 
 class TestUserModel(TestCase):
     def test_create_user_hashes_password_and_normalizes_email(self):
-        user = User.objects.create_user(
-            email="TestUser@Example.com",
-            password="secret123",
-            username="testuser",
-            first_name="Test",
-            last_name="User",
-        )
+        user = make_user(email="TestUser@Example.com", username="testuser")
 
-        self.assertEqual(user.email, "TestUser@example.com")
-        self.assertTrue(user.check_password("secret123"))
+        self.assertEqual(user.email, "testuser@example.com")
+        self.assertTrue(user.check_password(PASSWORD))
         self.assertTrue(user.is_active)
         self.assertFalse(user.is_verified)
         self.assertFalse(user.is_staff)
 
     def test_create_user_requires_email(self):
         with self.assertRaisesMessage(ValueError, "Email field is required"):
-            User.objects.create_user(
-                email="",
-                password="secret123",
-                username="missingemail",
-            )
+            User.objects.create_user(email="", password=PASSWORD, username="noemail")
+
+    def test_create_user_creates_profile_and_settings(self):
+        user = make_user()
+
+        self.assertTrue(UserProfile.objects.filter(user=user).exists())
+        self.assertTrue(UserSettings.objects.filter(user=user).exists())
 
     def test_create_superuser_sets_staff_and_permissions_flags(self):
         admin = User.objects.create_superuser(
-            email="admin@campushub.com",
-            password="admin123",
-            username="admin",
+            email="admin@campushub.com", password=PASSWORD, username="admin"
         )
 
         self.assertTrue(admin.is_staff)
@@ -53,26 +103,35 @@ class TestUserModel(TestCase):
         self.assertTrue(admin.is_active)
         self.assertTrue(admin.is_verified)
 
-    def test_user_string_and_full_name_helpers(self):
-        user = User.objects.create_user(
-            email="jane@campushub.com",
-            password="secret123",
-            username="jane",
-            first_name="Jane",
-            last_name="Doe",
-        )
+    def test_str_and_full_name_helpers(self):
+        user = make_user(email="jane@campushub.com", username="jane")
 
         self.assertEqual(str(user), "jane@campushub.com")
-        self.assertEqual(user.get_full_name, "Jane Doe")
+        # No names on the profile yet: falls back to the username.
+        self.assertEqual(user.get_full_name(), "jane")
+
+        UserProfile.objects.filter(user=user).update(first_name="Jane", last_name="Doe")
+        user = User.objects.get(pk=user.pk)  # drop the cached profile
+
+        self.assertEqual(user.get_full_name(), "Jane Doe")
+        self.assertEqual(user.get_short_name(), "Jane")
+
+
+class TestUserSettings(TestCase):
+    def test_settings_have_expected_defaults_and_user_relation(self):
+        user = make_user()
+        settings = user.settings  # created by create_user
+
+        self.assertEqual(settings.user, user)
+        self.assertTrue(settings.email_notifications)
+        self.assertTrue(settings.push_notifications)
+        self.assertEqual(settings.theme, UserSettings.Theme.SYSTEM)
+        self.assertEqual(settings.language, "en")
 
 
 class TestEmailVerificationOTP(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(
-            email="verify@example.com",
-            password="secret123",
-            username="verifyuser",
-        )
+        self.user = make_user(email="verify@example.com", username="verifyuser")
         self.otp = EmailVerificationOTP.objects.create(
             user=self.user, code="initial-code"
         )
@@ -81,12 +140,13 @@ class TestEmailVerificationOTP(TestCase):
     def test_generate_and_verify_successfully(self, mock_generate_otp):
         self.otp.generate()
 
-        self.otp.verify("123456")
+        self.assertTrue(self.otp.verify("123456"))
         self.assertTrue(self.otp.is_used)
         self.assertEqual(self.otp.attempts, 1)
         mock_generate_otp.assert_called_once()
 
     def test_verify_rejects_expired_code(self):
+        self.otp.generate(code="123456")
         self.otp.created_at = timezone.now() - timedelta(minutes=16)
         self.otp.save(update_fields=["created_at"])
 
@@ -94,22 +154,71 @@ class TestEmailVerificationOTP(TestCase):
         with self.assertRaises(OTPExpiredError):
             self.otp.verify("123456")
 
-    @patch("apps.accounts.models.generate_otp", return_value=654321)
-    def test_verify_blocks_after_three_failed_attempts(self, mock_generate_otp):
-        self.otp.generate()
+    def test_verify_rejects_a_code_that_was_already_used(self):
+        self.otp.generate(code="123456")
+        self.otp.verify("123456")
+
+        with self.assertRaises(OTPInvalidError):
+            self.otp.verify("123456")
+
+    def test_failed_attempts_are_persisted(self):
+        # Regression: the counter must survive the exception being raised.
+        self.otp.generate(code="123456")
+
+        with self.assertRaises(OTPInvalidError):
+            self.otp.verify("000000")
+
+        self.assertEqual(EmailVerificationOTP.objects.get(pk=self.otp.pk).attempts, 1)
+
+    def test_verify_blocks_on_the_third_failed_attempt(self):
+        self.otp.generate(code="654321")
 
         with self.assertRaises(OTPInvalidError):
             self.otp.verify("000000")
         with self.assertRaises(OTPInvalidError):
             self.otp.verify("111111")
-        with self.assertRaises(OTPInvalidError):
-            self.otp.verify("222222")
         with self.assertRaises(OTPBlockedError):
-            self.otp.verify("654321")
+            self.otp.verify("222222")
+
         self.assertFalse(self.otp.is_active)
         self.assertIsNotNone(self.otp.blocked_until)
-        mock_generate_otp.assert_called_once()
+        self.assertEqual(self.otp.attempts, 3)
 
+        # Once blocked, even the correct code is refused.
+        with self.assertRaises(OTPBlockedError):
+            self.otp.verify("654321")
+
+    def test_generate_is_refused_while_blocked(self):
+        self.otp.generate(code="654321")
+        blocked_until = timezone.now() + timedelta(hours=1)
+        EmailVerificationOTP.objects.filter(pk=self.otp.pk).update(
+            is_active=False, blocked_until=blocked_until, attempts=3
+        )
+        self.otp.refresh_from_db()
+
+        with self.assertRaises(OTPBlockedError):
+            self.otp.generate(code="111111")
+
+        # The block and the attempt counter were not reset.
+        self.otp.refresh_from_db()
+        self.assertEqual(self.otp.attempts, 3)
+        self.assertFalse(self.otp.is_active)
+
+    def test_lapsed_block_is_cleared_on_verify(self):
+        self.otp.generate(code="123456")
+        EmailVerificationOTP.objects.filter(pk=self.otp.pk).update(
+            is_active=False,
+            blocked_until=timezone.now() - timedelta(minutes=1),
+            attempts=3,
+        )
+        self.otp.refresh_from_db()
+
+        self.assertTrue(self.otp.verify("123456"))
+        self.assertTrue(self.otp.is_active)
+        self.assertIsNone(self.otp.blocked_until)
+
+
+class TestSendOTP(TestCase):
     @patch("apps.accounts.utils.EmailMultiAlternatives")
     def test_send_otp_creates_polished_email_message(self, mock_email):
         send_otp("user@example.com", 123456)
@@ -125,111 +234,409 @@ class TestEmailVerificationOTP(TestCase):
         self.assertIn("123456", html_message)
 
 
-# class TestOTPEmailDelivery(TestCase):
-#     @patch("apps.accounts.utils.send_mail", side_effect=Exception("SMTP unavailable"))
-#     def test_send_otp_does_not_crash_when_email_delivery_fails(self, mock_send_mail):
-#         self.assertFalse(send_otp("user@example.com", "123456"))
-#         mock_send_mail.assert_called_once()
+# --------------------------------------------------------------------------- #
+#  Serializers                                                                #
+# --------------------------------------------------------------------------- #
 
 
-# class TestVerifyEmailAPIView(TestCase):
-#     def setUp(self):
-#         self.client = APIClient()
-#         self.user = User.objects.create_user(
-#             email="verifyapi@example.com",
-#             username="verifyapi",
-#             password="secret123",
-#         )
-#         self.otp = EmailVerificationOTP.objects.create(
-#             user=self.user, code="initial-code"
-#         )
-
-#     def test_verify_endpoint_marks_user_verified_on_correct_code(self):
-#         self.otp.generate(code=123456)
-
-#         response = self.client.post(
-#             "/api/v1/auth/verify/",
-#             {"email": "verifyapi@example.com", "action": "verify", "code": "123456"},
-#             format="json",
-#         )
-
-#         self.assertEqual(response.status_code, status.HTTP_200_OK)
-#         self.user.refresh_from_db()
-#         self.assertTrue(self.user.is_verified)
-
-#     def test_verify_endpoint_returns_error_for_invalid_code(self):
-#         self.otp.generate(code=123456)
-
-#         response = self.client.post(
-#             "/api/v1/auth/verify/",
-#             {"email": "verifyapi@example.com", "action": "verify", "code": "000000"},
-#             format="json",
-#         )
-
-#         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-#         self.assertIn("error", response.data)
-
-
+@override_settings(AUTH_PASSWORD_VALIDATORS=PASSWORD_VALIDATORS)
 class TestUserRegistrationSerializer(TestCase):
-    def test_serializer_creates_user_and_hashes_password(self):
+    def valid_payload(self, **overrides):
         payload = {
             "email": "newuser@example.com",
             "username": "newuser",
             "first_name": "New",
             "last_name": "User",
-            "bio": "hello world",
-            "password": "secret123",
+            "password": PASSWORD,
         }
+        payload.update(overrides)
+        return payload
 
-        serializer = UserRegistrationSerializer(data=payload)
+    def test_serializer_creates_user_hashes_password_and_saves_names(self):
+        serializer = UserRegistrationSerializer(data=self.valid_payload())
 
         self.assertTrue(serializer.is_valid(), serializer.errors)
         user = serializer.save()
 
         self.assertEqual(user.email, "newuser@example.com")
-        self.assertTrue(user.check_password("secret123"))
         self.assertEqual(user.username, "newuser")
+        self.assertTrue(user.check_password(PASSWORD))
+        self.assertEqual(user.profile.first_name, "New")
+        self.assertEqual(user.profile.last_name, "User")
+        self.assertNotIn("password", serializer.data)
+
+    def test_names_are_optional(self):
+        payload = self.valid_payload()
+        del payload["first_name"], payload["last_name"]
+        serializer = UserRegistrationSerializer(data=payload)
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
 
     def test_serializer_rejects_duplicate_email_case_insensitively(self):
-        User.objects.create_user(
-            email="existing@example.com",
-            username="existinguser",
-            password="secret123",
-        )
+        make_user(email="existing@example.com", username="existinguser")
 
         serializer = UserRegistrationSerializer(
-            data={
-                "email": "Existing@Example.com",
-                "username": "newuser",
-                "password": "secret123",
-            }
+            data=self.valid_payload(email="Existing@Example.com")
         )
 
         self.assertFalse(serializer.is_valid())
         self.assertIn("email", serializer.errors)
 
+    def test_serializer_rejects_duplicate_username_case_insensitively(self):
+        make_user(email="existing@example.com", username="existinguser")
 
-class TestCreateUserAPIView(TestCase):
-    def setUp(self):
-        self.client = APIClient()
-
-    def test_create_user_endpoint_creates_user(self):
-        payload = {
-            "email": "apiuser@example.com",
-            "username": "apiuser",
-            "first_name": "Api",
-            "last_name": "User",
-            "bio": "created via endpoint",
-            "password": "secret123",
-        }
-
-        response = self.client.post(
-            "/api/v1/auth/register/",
-            payload,
-            format="json",
+        serializer = UserRegistrationSerializer(
+            data=self.valid_payload(username="ExistingUser")
         )
 
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("username", serializer.errors)
+
+    def test_serializer_rejects_weak_passwords(self):
+        for weak in ["short", "12345678", "password"]:
+            with self.subTest(password=weak):
+                serializer = UserRegistrationSerializer(
+                    data=self.valid_payload(password=weak)
+                )
+                self.assertFalse(serializer.is_valid())
+                self.assertIn("password", serializer.errors)
+
+
+class TestCurrentUserSerializer(TestCase):
+    def test_includes_profile(self):
+        user = make_user()
+        UserProfile.objects.filter(user=user).update(university="ASTU")
+        user = User.objects.get(pk=user.pk)
+
+        data = CurrentUserSerializer(user).data
+
+        self.assertEqual(data["email"], "user@example.com")
+        self.assertEqual(data["profile"]["university"], "ASTU")
+
+    def test_user_without_a_profile_gets_null_instead_of_crashing(self):
+        user = make_user()
+        UserProfile.objects.filter(user=user).delete()
+        user = User.objects.get(pk=user.pk)
+
+        self.assertIsNone(CurrentUserSerializer(user).data["profile"])
+
+    def test_is_verified_cannot_be_written(self):
+        user = make_user()
+        serializer = CurrentUserSerializer(
+            user, data={"is_verified": True, "username": "hacked"}, partial=True
+        )
+
+        self.assertTrue(serializer.is_valid())
+        self.assertNotIn("is_verified", serializer.validated_data)
+        self.assertNotIn("username", serializer.validated_data)
+
+
+# --------------------------------------------------------------------------- #
+#  Views                                                                      #
+# --------------------------------------------------------------------------- #
+
+
+@override_settings(AUTH_PASSWORD_VALIDATORS=PASSWORD_VALIDATORS)
+class TestCreateUserAPIView(ViewTestCase):
+    payload = {
+        "email": "apiuser@example.com",
+        "username": "apiuser",
+        "first_name": "Api",
+        "last_name": "User",
+        "password": PASSWORD,
+    }
+
+    @patch("apps.accounts.views.send_otp")
+    def test_creates_user_profile_and_otp_and_sends_email(self, mock_send_otp):
+        response = self.post(CreateUserAPIView, self.payload)
+
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(User.objects.count(), 1)
-        self.assertEqual(User.objects.get().email, "apiuser@example.com")
-        self.assertTrue(User.objects.get().check_password("secret123"))
+        user = User.objects.get()
+        self.assertEqual(user.email, "apiuser@example.com")
+        self.assertTrue(user.check_password(PASSWORD))
+        self.assertEqual(user.profile.first_name, "Api")
+        self.assertTrue(EmailVerificationOTP.objects.filter(user=user).exists())
+        mock_send_otp.assert_called_once()
+        self.assertEqual(mock_send_otp.call_args.kwargs["email"], "apiuser@example.com")
+
+    @patch("apps.accounts.views.send_otp", side_effect=RuntimeError("SMTP unavailable"))
+    def test_registration_is_rolled_back_when_the_email_fails(self, _mock_send_otp):
+        with self.assertRaises(RuntimeError):
+            self.post(CreateUserAPIView, self.payload)
+
+        self.assertEqual(User.objects.count(), 0)
+
+    @patch("apps.accounts.views.send_otp")
+    def test_invalid_payload_returns_400_and_sends_nothing(self, mock_send_otp):
+        response = self.post(CreateUserAPIView, {**self.payload, "password": "123"})
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("password", response.data)
+        mock_send_otp.assert_not_called()
+
+
+class TestVerifyEmailAPIView(ViewTestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = make_user(email="verifyapi@example.com", username="verifyapi")
+        self.otp = EmailVerificationOTP.objects.create(user=self.user, code="x")
+        self.otp.generate(code="123456")
+
+    def verify(self, code, email="verifyapi@example.com"):
+        data = {"email": email, "action": "verify"}
+        if code is not None:
+            data["code"] = code
+        return self.post(VerifyEmailAPIView, data)
+
+    def test_correct_code_marks_user_verified(self):
+        response = self.verify("123456")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {"verified": True})
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_verified)
+
+    def test_email_lookup_is_case_insensitive(self):
+        response = self.verify("123456", email="VerifyAPI@Example.com")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_codes_with_leading_zeros_work(self):
+        self.otp.generate(code="012345")
+
+        response = self.verify("012345")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_wrong_code_returns_400(self):
+        response = self.verify("000000")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("error", response.data)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_verified)
+
+    def test_missing_or_non_numeric_code_returns_400_not_500(self):
+        for code in [None, "", "abcdef"]:
+            with self.subTest(code=code):
+                response = self.verify(code)
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_unknown_email_returns_a_generic_400(self):
+        response = self.verify("123456", email="nobody@example.com")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("error", response.data)
+
+    def test_returns_429_after_repeated_failures(self):
+        self.assertEqual(self.verify("000001").status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.verify("000002").status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            self.verify("000003").status_code, status.HTTP_429_TOO_MANY_REQUESTS
+        )
+        # The correct code no longer works either.
+        self.assertEqual(
+            self.verify("123456").status_code, status.HTTP_429_TOO_MANY_REQUESTS
+        )
+
+    @patch("apps.accounts.views.send_otp")
+    def test_resend_sends_a_new_code(self, mock_send_otp):
+        response = self.post(
+            VerifyEmailAPIView, {"email": "verifyapi@example.com", "action": "resend"}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        mock_send_otp.assert_called_once()
+
+    @patch("apps.accounts.views.send_otp")
+    def test_resend_response_does_not_reveal_whether_the_account_exists(
+        self, mock_send_otp
+    ):
+        known = self.post(
+            VerifyEmailAPIView, {"email": "verifyapi@example.com", "action": "resend"}
+        )
+        mock_send_otp.reset_mock()
+        unknown = self.post(
+            VerifyEmailAPIView, {"email": "nobody@example.com", "action": "resend"}
+        )
+
+        self.assertEqual(unknown.status_code, known.status_code)
+        self.assertEqual(unknown.data, known.data)
+        mock_send_otp.assert_not_called()
+
+    @patch("apps.accounts.views.send_otp")
+    def test_resend_skips_already_verified_users(self, mock_send_otp):
+        self.user.is_verified = True
+        self.user.save(update_fields=["is_verified"])
+
+        response = self.post(
+            VerifyEmailAPIView, {"email": "verifyapi@example.com", "action": "resend"}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        mock_send_otp.assert_not_called()
+
+    @patch("apps.accounts.views.send_otp")
+    def test_resend_is_refused_while_blocked(self, mock_send_otp):
+        EmailVerificationOTP.objects.filter(pk=self.otp.pk).update(
+            is_active=False, blocked_until=timezone.now() + timedelta(hours=1)
+        )
+
+        response = self.post(
+            VerifyEmailAPIView, {"email": "verifyapi@example.com", "action": "resend"}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        mock_send_otp.assert_not_called()
+
+
+class TestGetCurrentUserAPIView(ViewTestCase):
+    def test_anonymous_requests_are_rejected(self):
+        response = self.get(GetCurrentUserAPIView)
+
+        self.assertIn(
+            response.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+
+    def test_returns_the_authenticated_user(self):
+        user = make_user()
+
+        response = self.get(GetCurrentUserAPIView, user=user)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["email"], "user@example.com")
+        self.assertIn("profile", response.data)
+
+
+class TestLogoutView(ViewTestCase):
+    # Needs "rest_framework_simplejwt.token_blacklist" in INSTALLED_APPS.
+
+    def test_blacklists_the_refresh_token(self):
+        user = make_user()
+        refresh = str(RefreshToken.for_user(user))
+
+        first = self.post(LogoutView, {"refresh": refresh}, user=user)
+        second = self.post(LogoutView, {"refresh": refresh}, user=user)
+
+        self.assertEqual(first.status_code, status.HTTP_205_RESET_CONTENT)
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_cannot_blacklist_another_users_token(self):
+        user = make_user()
+        other = make_user(email="other@example.com", username="other")
+        refresh = str(RefreshToken.for_user(other))
+
+        response = self.post(LogoutView, {"refresh": refresh}, user=user)
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_invalid_token_returns_400(self):
+        user = make_user()
+
+        response = self.post(LogoutView, {"refresh": "not-a-token"}, user=user)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_requires_authentication(self):
+        response = self.post(LogoutView, {"refresh": "anything"})
+
+        self.assertIn(
+            response.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+
+
+@patch("apps.accounts.views.successful_password_reset")
+@patch("apps.accounts.views.send_password_reset_link")
+@override_settings(AUTH_PASSWORD_VALIDATORS=PASSWORD_VALIDATORS)
+class TestPasswordReset(ViewTestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = make_user(email="reset@example.com", username="resetuser")
+
+    def reset_token(self):
+        return str(PasswordResetToken.for_user(self.user))
+
+    def test_request_sends_a_link_for_existing_accounts(self, mock_link, _mock_done):
+        response = self.post(RequestPasswordResetView, {"email": "Reset@Example.com"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        mock_link.assert_called_once()
+        self.assertEqual(mock_link.call_args.kwargs["email"], "reset@example.com")
+
+    def test_request_response_is_identical_for_unknown_accounts(
+        self, mock_link, _mock_done
+    ):
+        known = self.post(RequestPasswordResetView, {"email": "reset@example.com"})
+        mock_link.reset_mock()
+        unknown = self.post(RequestPasswordResetView, {"email": "nobody@example.com"})
+
+        self.assertEqual(unknown.status_code, known.status_code)
+        self.assertEqual(unknown.data, known.data)
+        mock_link.assert_not_called()
+
+    def test_request_without_an_email_does_not_crash(self, mock_link, _mock_done):
+        response = self.post(RequestPasswordResetView, {})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        mock_link.assert_not_called()
+
+    def test_confirm_changes_the_password(self, _mock_link, mock_done):
+        response = self.post(
+            ConfirmPasswordResetView,
+            {"token": self.reset_token(), "new_password": NEW_PASSWORD},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(NEW_PASSWORD))
+        mock_done.assert_called_once_with("reset@example.com")
+
+    def test_a_token_cannot_be_used_twice(self, _mock_link, _mock_done):
+        token = self.reset_token()
+        self.post(
+            ConfirmPasswordResetView, {"token": token, "new_password": NEW_PASSWORD}
+        )
+
+        response = self.post(
+            ConfirmPasswordResetView,
+            {"token": token, "new_password": "Y3t-Another-Pass-1357"},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(NEW_PASSWORD))
+
+    def test_weak_passwords_are_rejected_and_the_token_stays_valid(
+        self, _mock_link, _mock_done
+    ):
+        token = self.reset_token()
+
+        weak = self.post(
+            ConfirmPasswordResetView, {"token": token, "new_password": "12345678"}
+        )
+
+        self.assertEqual(weak.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("detail", weak.data)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(PASSWORD))
+
+        retry = self.post(
+            ConfirmPasswordResetView, {"token": token, "new_password": NEW_PASSWORD}
+        )
+        self.assertEqual(retry.status_code, status.HTTP_200_OK)
+
+    def test_invalid_token_returns_400(self, _mock_link, _mock_done):
+        response = self.post(
+            ConfirmPasswordResetView,
+            {"token": "garbage", "new_password": NEW_PASSWORD},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_missing_fields_return_400(self, _mock_link, _mock_done):
+        for data in [{}, {"token": "x"}, {"new_password": NEW_PASSWORD}]:
+            with self.subTest(data=data):
+                response = self.post(ConfirmPasswordResetView, data)
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

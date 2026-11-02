@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import User
+from .models import User, UserProfile, UserSettings
 
 
 @admin.register(User)
@@ -8,31 +8,18 @@ class UserAdmin(admin.ModelAdmin):
     list_display = (
         "email",
         "username",
-        "first_name",
-        "last_name",
         "is_verified",
         "is_staff",
         "is_active",
         "created_at",
     )
     list_filter = ("is_verified", "is_staff", "is_active")
-    search_fields = ("email", "username", "first_name", "last_name")
+    search_fields = ("email", "username")
     readonly_fields = ("created_at", "updated_at")
     fieldsets = (
         (
             "Account",
             {"fields": ("email", "username", "password")},
-        ),
-        (
-            "Profile",
-            {
-                "fields": (
-                    "first_name",
-                    "last_name",
-                    "bio",
-                    "avatar",
-                )
-            },
         ),
         (
             "Permissions",
@@ -66,3 +53,23 @@ class UserAdmin(admin.ModelAdmin):
         queryset.update(is_verified=True)
 
     verify_users.short_description = "Mark selected users as verified"
+
+
+@admin.register(UserSettings)
+class UserSettingsAdmin(admin.ModelAdmin):
+    list_display = (
+        "user",
+        "email_notifications",
+        "push_notifications",
+        "theme",
+        "language",
+    )
+    list_filter = ("email_notifications", "push_notifications", "theme", "language")
+    search_fields = ("user__email", "user__username")
+
+
+@admin.register(UserProfile)
+class UserProfileAdmin(admin.ModelAdmin):
+    list_display = ("user", "first_name", "last_name", "university")
+    search_fields = ("user__email", "user__username", "first_name", "last_name")
+    readonly_fields = ("created_at", "updated_at")

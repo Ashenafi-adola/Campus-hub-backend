@@ -1,13 +1,17 @@
 from typing import ClassVar
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth import password_validation
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.transaction import atomic
+from django.utils.crypto import constant_time_compare
 from rest_framework import generics, status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
-from rest_framework.exceptions import PermissionDenied
-from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+from rest_framework_simplejwt.exceptions import TokenError
 
 from .models import (
     EmailVerificationOTP,
@@ -30,6 +34,13 @@ from .utils import (
 
 User = get_user_model()
 
+# Same text whether or not the account exists, so these endpoints can't be
+# used to find out which emails are registered.
+OTP_SENT_MESSAGE = "If the account exists, a verification code has been sent."
+RESET_SENT_MESSAGE = "If the account exists, a password reset link has been sent."
+INVALID_VERIFICATION_MESSAGE = "Invalid email or verification code."
+INVALID_RESET_TOKEN_MESSAGE = "Invalid or expired token."
+
 
 class CreateUserAPIView(generics.CreateAPIView):
     serializer_class = UserRegistrationSerializer
@@ -37,17 +48,16 @@ class CreateUserAPIView(generics.CreateAPIView):
     permission_classes: ClassVar[list[type[BasePermission]]] = [AllowAny]
 
     def perform_create(self, serializer):
+        # If sending the email fails, the whole registration rolls back.
         with atomic():
             user = serializer.save()
-            otp = EmailVerificationOTP(user=user)
             code = generate_otp()
-            otp.generate(code=code)
+            EmailVerificationOTP(user=user).generate(code=code)
             send_otp(email=user.email, code=code)
 
 
 class LogoutView(APIView):
-    permission_classes = [IsAuthenticated]
-    serializer_class = LogoutSerializer
+    permission_classes: ClassVar[list[type[BasePermission]]] = [IsAuthenticated]
 
     def post(self, request):
         serializer = LogoutSerializer(data=request.data)
@@ -57,92 +67,109 @@ class LogoutView(APIView):
         if str(token.payload.get("user_id")) != str(request.user.pk):
             raise PermissionDenied("That refresh token belongs to another account.")
 
-        token.blacklist()
+        serializer.save()  # blacklists the token
         return Response(status=status.HTTP_205_RESET_CONTENT)
 
 
 class VerifyEmailAPIView(APIView):
+    """Verify an emailed OTP (`action="verify"`), or send a new one (anything else).
+
+    Errors are returned as responses, not raised, so this also works with
+    ATOMIC_REQUESTS: the attempt counter is never rolled back.
+    """
+
     permission_classes: ClassVar[list[type[BasePermission]]] = [AllowAny]
+    throttle_classes: ClassVar[list] = [ScopedRateThrottle]
+    throttle_scope = "email_verification"
 
     def post(self, request, format=None):
-        email = request.data.get("email")
-        user = User.objects.filter(email=email).first()
+        email = str(request.data.get("email") or "").strip()
+        user = User.objects.filter(email__iexact=email).first() if email else None
 
-        if not user:
+        if request.data.get("action") == "verify":
+            return self._verify(request, user)
+        return self._resend(user)
+
+    def _verify(self, request, user):
+        code = str(request.data.get("code") or "").strip()
+        if not code:
             return Response(
-                {"error": "User not found."}, status=status.HTTP_404_NOT_FOUND
+                {"error": "A verification code is required."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
-        verification = EmailVerificationOTP.objects.filter(user=user).first()
-
-        if not verification:
-            return Response(
-                {"error": "Verification record not found."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        action = request.data.get("action")
-
-        if action == "verify":
-            code = int(request.data.get("code"))
-
-            try:
-                verification.verify(code)
-            except OTPExpiredError as exc:
-                return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-            except OTPBlockedError as exc:
-                return Response(
-                    {"error": str(exc)}, status=status.HTTP_429_TOO_MANY_REQUESTS
-                )
-            except OTPInvalidError as exc:
-                return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-
-            user.is_verified = True
-            user.save(update_fields=["is_verified"])
-            return Response({"verified": True}, status=status.HTTP_200_OK)
-
-        code = generate_otp()
-        verification.generate(code=code)
-        send_otp(user.email, code=code)
-        return Response(
-            {"message": "OTP sent successfully."}, status=status.HTTP_200_OK
+        verification = (
+            EmailVerificationOTP.objects.filter(user=user).first() if user else None
         )
+        if verification is None:
+            return Response(
+                {"error": INVALID_VERIFICATION_MESSAGE},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Keep the code as a string: int() would crash on bad input and drop
+        # leading zeros.
+        try:
+            verification.verify(code)
+        except OTPBlockedError as exc:
+            return Response(
+                {"error": str(exc)}, status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+        except (OTPExpiredError, OTPInvalidError) as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        user.is_verified = True
+        user.save(update_fields=["is_verified"])
+        return Response({"verified": True}, status=status.HTTP_200_OK)
+
+    def _resend(self, user):
+        if user is None or user.is_verified:
+            return Response({"message": OTP_SENT_MESSAGE}, status=status.HTTP_200_OK)
+
+        verification, _ = EmailVerificationOTP.objects.get_or_create(user=user)
+        code = generate_otp()
+
+        try:
+            verification.generate(code=code)
+        except OTPBlockedError as exc:
+            return Response(
+                {"error": str(exc)}, status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+
+        send_otp(user.email, code=code)
+        return Response({"message": OTP_SENT_MESSAGE}, status=status.HTTP_200_OK)
 
 
 class GetCurrentUserAPIView(generics.RetrieveAPIView):
     serializer_class = CurrentUserSerializer
-    permission_classes = [AllowAny]
-    queryset = User.objects.all()
+    # Was AllowAny: an anonymous request would reach the serializer with an
+    # AnonymousUser and fail with a 500.
+    permission_classes: ClassVar[list[type[BasePermission]]] = [IsAuthenticated]
 
     def get_object(self):
-        return self.request.user
+        return User.objects.select_related("profile").get(pk=self.request.user.pk)
 
 
 class RequestPasswordResetView(APIView):
-    permission_classes = [AllowAny]
+    permission_classes: ClassVar[list[type[BasePermission]]] = [AllowAny]
+    throttle_classes: ClassVar[list] = [ScopedRateThrottle]
+    throttle_scope = "password_reset"
 
     def post(self, request, format=None):
-        email = request.data.get("email")
+        email = str(request.data.get("email") or "").strip()
+        user = User.objects.filter(email__iexact=email).first() if email else None
 
-        user = User.objects.filter(email__iexact=email).first()
-        if user is None:
-            return Response(
-                {"detail": "If the user exists, a reset Link is has been sent."},
-                status=status.HTTP_200_OK,
-            )
-        token = PasswordResetToken.for_user(user)
-        send_password_reset_link(email=email, token=token)
+        if user is not None:
+            token = PasswordResetToken.for_user(user)
+            send_password_reset_link(email=user.email, token=token)
 
-        return Response(
-            {
-                "detail": "Password reset link has been sent",
-            },
-            status=status.HTTP_200_OK,
-        )
+        return Response({"detail": RESET_SENT_MESSAGE}, status=status.HTTP_200_OK)
 
 
 class ConfirmPasswordResetView(APIView):
-    permission_classes = [AllowAny]
+    permission_classes: ClassVar[list[type[BasePermission]]] = [AllowAny]
+    throttle_classes: ClassVar[list] = [ScopedRateThrottle]
+    throttle_scope = "password_reset"
 
     def post(self, request):
         token_str = request.data.get("token")
@@ -156,25 +183,41 @@ class ConfirmPasswordResetView(APIView):
 
         try:
             token = PasswordResetToken(token_str)
-            user_id = token["user_id"]
-            user = User.objects.get(id=user_id)
+            user_id = token.get("user_id")
+            if user_id is None:
+                raise TokenError("Token has no user.")
 
-            if token["password_hash"] != user.password[-10:]:
-                raise InvalidToken("This token has already been used.")
+            with atomic():
+                # Lock the row so two requests can't both use the same token.
+                user = User.objects.select_for_update().get(pk=user_id)
 
-            user.set_password(new_password)
-            user.save()
-            successful_password_reset(user.email)
+                # The token embeds the tail of the current password hash, so it
+                # stops working once the password has changed.
+                if not constant_time_compare(
+                    str(token.get("password_hash")), user.password[-10:]
+                ):
+                    raise TokenError("This token has already been used.")
+
+                try:
+                    password_validation.validate_password(new_password, user)
+                except DjangoValidationError as exc:
+                    messages = list(exc.messages)
+                    return Response(
+                        {"detail": messages[0], "new_password": messages},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                user.set_password(new_password)
+                user.save(update_fields=["password"])
+        except (TokenError, User.DoesNotExist):
+            # Same answer for a bad token and a missing user.
             return Response(
-                {"detail": "Password has been reset successfully."},
-                status=status.HTTP_200_OK,
-            )
-        except (TokenError, InvalidToken):
-            return Response(
-                {"detail": "Invalid or expired token."},
+                {"detail": INVALID_RESET_TOKEN_MESSAGE},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        except User.DoesNotExist:
-            return Response(
-                {"detail": "User not found."}, status=status.HTTP_404_NOT_FOUND
-            )
+
+        successful_password_reset(user.email)
+        return Response(
+            {"detail": "Password has been reset successfully."},
+            status=status.HTTP_200_OK,
+        )

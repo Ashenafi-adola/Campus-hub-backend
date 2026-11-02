@@ -1,66 +1,138 @@
 from typing import ClassVar
 
+from django.contrib.auth import password_validation
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from rest_framework import serializers
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import User
+from .models import User, UserProfile, UserSettings
+
+
+class ProfileSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = UserProfile
+        fields: ClassVar[list[str]] = [
+            "id",
+            "user",
+            "bio",
+            "avatar",
+            "university",
+            "first_name",
+            "last_name",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields: ClassVar[list[str]] = [
+            "user",
+            "created_at",
+            "updated_at",
+        ]
+
+
+class UserSettingsSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = UserSettings
+        fields: ClassVar[list[str]] = [
+            "id",
+            "user",
+            "email_notifications",
+            "push_notifications",
+            "theme",
+            "language",
+        ]
+        read_only_fields: ClassVar[list[str]] = ["user"]
 
 
 class UserRegistrationSerializer(serializers.ModelSerializer):
+    # Not User fields; they are stored on the profile.
+    first_name = serializers.CharField(
+        max_length=150, required=False, allow_blank=True, write_only=True
+    )
+    last_name = serializers.CharField(
+        max_length=150, required=False, allow_blank=True, write_only=True
+    )
+
     class Meta:
         model = User
         fields: ClassVar[list[str]] = [
             "id",
-            "first_name",
-            "last_name",
             "username",
             "email",
             "password",
+            "first_name",
+            "last_name",
         ]
-
         extra_kwargs: ClassVar[dict] = {
-            "password": {"write_only": True},
-            "username": {"required": True, "allow_blank": False},
+            "password": {"write_only": True, "style": {"input_type": "password"}},
         }
 
-    def create(self, validated_data):
-        return User.objects.create_user(**validated_data)
-
     def validate_email(self, value):
-        normalized_email = value.strip().lower()
+        email = value.strip().lower()
 
-        if User.objects.filter(email__iexact=normalized_email).exists():
+        if User.objects.filter(email__iexact=email).exists():
             raise serializers.ValidationError("A user with that email already exists.")
 
-        return normalized_email
+        return email
 
     def validate_username(self, value):
-        normalized_username = value.strip()
-
-        if not normalized_username:
-            raise serializers.ValidationError("This field may not be blank.")
-
-        if User.objects.filter(username__iexact=normalized_username).exists():
+        # CharField already trims whitespace and rejects blanks.
+        if User.objects.filter(username__iexact=value).exists():
             raise serializers.ValidationError(
                 "A user with that username already exists."
             )
 
-        return normalized_username
+        return value
+
+    def validate(self, attrs):
+        # Run Django's password validators with a throwaway user so the
+        # "too similar to username/email" check works.
+        candidate = User(username=attrs.get("username"), email=attrs.get("email"))
+        try:
+            password_validation.validate_password(attrs["password"], candidate)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": list(exc.messages)}) from exc
+
+        return attrs
+
+    @transaction.atomic
+    def create(self, validated_data):
+        first_name = validated_data.pop("first_name", "")
+        last_name = validated_data.pop("last_name", "")
+
+        # create_user also creates the profile and settings rows.
+        user = User.objects.create_user(**validated_data)
+
+        if first_name or last_name:
+            # Edit the instance cached on `user.profile` rather than using
+            # queryset.update(), which would leave that cached object stale.
+            profile = user.profile
+            profile.first_name = first_name
+            profile.last_name = last_name
+            profile.save(update_fields=["first_name", "last_name", "updated_at"])
+            
+        return user
 
 
 class CurrentUserSerializer(serializers.ModelSerializer):
+    # allow_null: a user without a profile row gets `null` instead of a crash.
+    profile = ProfileSerializer(read_only=True, allow_null=True)
+
     class Meta:
         model = User
-        fields = [
+        fields: ClassVar[list[str]] = [
             "id",
             "username",
             "email",
-            "first_name",
-            "last_name",
             "is_verified",
-            "avatar",
+            "created_at",
+            "updated_at",
+            "profile",
         ]
+        # Nothing here should be writable through this serializer. In
+        # particular `is_verified` must never be client-controlled.
+        read_only_fields: ClassVar[list[str]] = fields
 
 
 class LogoutSerializer(serializers.Serializer):
@@ -73,3 +145,7 @@ class LogoutSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "That refresh token is invalid or has already expired"
             ) from exc
+
+    def save(self, **kwargs):
+        # Requires "rest_framework_simplejwt.token_blacklist" in INSTALLED_APPS.
+        self.validated_data["refresh"].blacklist()
