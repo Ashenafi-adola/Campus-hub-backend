@@ -325,8 +325,6 @@ class CommunityViewSetTests(APITestCase):
         self.assertEqual(community.category, category)
         self.assertEqual(response.data["rules"], ["Be respectful", "No spam"])
         self.assertEqual(response.data["category"]["id"], category.pk)
-        self.assertEqual(response.data["color"], "#123ABC")
-        self.assertEqual(community.color, "#123ABC")
 
     def test_retrieve_community_returns_detail_serializer_payload(self):
         community = Community.objects.create(

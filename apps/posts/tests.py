@@ -167,7 +167,7 @@ class PostModelTests(TestCase):
             community=self.community,
             title="Welcome Post",
             content="Hello campus!",
-            post_type="file",
+            post_type="discussion",
             status="draft",
         )
 
@@ -180,7 +180,7 @@ class PostModelTests(TestCase):
             community=self.community,
             title="Long Content",
             content=content,
-            post_type="link",
+            post_type="discussion",
             status="published",
         )
 

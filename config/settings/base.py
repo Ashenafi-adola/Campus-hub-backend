@@ -60,6 +60,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "email_verification": "10/min",
         "password_reset": "5/hour",
+        "change_password": "10/min",
     },
 }
 

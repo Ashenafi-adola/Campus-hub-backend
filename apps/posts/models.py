@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.postgres.fields import ArrayField
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 User = get_user_model()
 
@@ -35,13 +36,13 @@ class Post(models.Model):
         choices=POST_TYPE_CHOICES,
         default="question",
     )
-    # The following fields are for image posts. They are optional and can be null.
+    # image posts
     image1 = models.ImageField(upload_to="posts/image/", blank=True, null=True)
     image2 = models.ImageField(upload_to="posts/image/", blank=True, null=True)
     image3 = models.ImageField(upload_to="posts/image/", blank=True, null=True)
     image4 = models.ImageField(upload_to="posts/image/", blank=True, null=True)
 
-    # The following fields are for poll posts. They are optional and can be null.
+    # poll posts
     poll_length = models.DurationField(
         blank=True,
         null=True,
@@ -55,11 +56,9 @@ class Post(models.Model):
         choices=STATUS_CHOICES,
         default="published",
     )
-    upvote = models.ManyToManyField(User, related_name="upvoters")
-    downvote = models.ManyToManyField(User, related_name="downvoters")
-    tags = ArrayField(
-        models.CharField(max_length=50), blank=True, null=True, default=list
-    )
+    upvote = models.ManyToManyField(User, related_name="upvoters", blank=True)
+    downvote = models.ManyToManyField(User, related_name="downvoters", blank=True)
+    tags = ArrayField(models.CharField(max_length=50), blank=True, default=list)
     answered = models.BooleanField(default=False)
 
     class Meta:
@@ -76,7 +75,7 @@ class Post(models.Model):
 
         if not self.title:
             errors["title"] = "Post title cannot be empty."
-        if len(self.title) > title_max_length:
+        elif len(self.title) > title_max_length:
             errors["title"] = f"Post title cannot exceed {title_max_length} characters."
 
         if self.post_type not in dict(self.POST_TYPE_CHOICES):
@@ -100,17 +99,29 @@ class Post(models.Model):
             raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
-        self.clean()
-        self.full_clean()
+        # full_clean() already calls clean(). Targeted saves such as
+        # save(update_fields=["answered"]) skip full validation so that
+        # unrelated updates can't be blocked by other fields.
+        if not kwargs.get("update_fields"):
+            self.full_clean()
         super().save(*args, **kwargs)
 
     @property
     def excerpt(self):
-        return (
-            self.content[:360] + ("..." if len(self.content) > 360 else "")
-            if self.content
-            else ""
-        )
+        if not self.content:
+            return ""
+        return self.content[:360] + ("..." if len(self.content) > 360 else "")
+
+    @property
+    def poll_ends_at(self):
+        if self.post_type != "poll" or not self.poll_length or not self.created_at:
+            return None
+        return self.created_at + self.poll_length
+
+    @property
+    def is_poll_open(self):
+        ends_at = self.poll_ends_at
+        return ends_at is not None and timezone.now() < ends_at
 
 
 class PollOption(models.Model):
@@ -119,11 +130,25 @@ class PollOption(models.Model):
     )
     text = models.CharField(max_length=255)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["post", "text"], name="unique_poll_option_text_per_post"
+            )
+        ]
+
     def __str__(self):
         return self.text
 
 
 class PollVote(models.Model):
+    # Denormalized from option.post so the database can enforce one vote per poll.
+    post = models.ForeignKey(
+        Post,
+        on_delete=models.CASCADE,
+        related_name="poll_votes",
+        editable=False,
+    )
     option = models.ForeignKey(
         PollOption, on_delete=models.CASCADE, related_name="option_votes"
     )
@@ -132,8 +157,15 @@ class PollVote(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["option", "user"], name="unique_poll_vote")
+            models.UniqueConstraint(
+                fields=["post", "user"], name="unique_poll_vote_per_post"
+            )
         ]
+
+    def save(self, *args, **kwargs):
+        # always derive the post from the option so the two can never disagree
+        self.post_id = self.option.post_id
+        super().save(*args, **kwargs)
 
 
 class SavedPost(models.Model):

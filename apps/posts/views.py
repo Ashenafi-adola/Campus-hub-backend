@@ -1,16 +1,22 @@
-from rest_framework import status
-from rest_framework.permissions import (
-    IsAuthenticatedOrReadOnly,
-    IsAuthenticated,
-)
-from rest_framework.viewsets import ModelViewSet
-from rest_framework.decorators import action
-from rest_framework.response import Response
-
 from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
+from rest_framework.response import Response
+from rest_framework.viewsets import ModelViewSet
 
 from apps.posts.permissions import IsPostAuthorOrReadOnly
-from apps.posts.services import _list_cache_key, invalidate_community_list_cache
+from apps.posts.services import (
+    POST_LIST_CACHE_TTL,
+    cast_vote,
+    invalidate_post_list_cache,
+    post_list_cache_key,
+    retract_vote,
+    visible_posts,
+)
 
 from .models import PollOption, PollVote, Post, SavedPost
 from .serializers import PollOptionSerializer, PostSerializer, SavedPostSerializer
@@ -20,88 +26,127 @@ class PostViewSet(ModelViewSet):
     permission_classes = [IsAuthenticatedOrReadOnly, IsPostAuthorOrReadOnly]
     serializer_class = PostSerializer
 
+    def _my_posts(self) -> bool:
+        value = self.request.query_params.get("my_posts", "").lower()
+        return value in {"true", "1"}
+
     def get_permissions(self):
-        my_posts = self.request.query_params.get("my_posts", "").lower()
-        if self.action == "list" and my_posts in {"true": "1"}:
+        if self.action == "list" and self._my_posts():
             return [IsAuthenticated()]
         return super().get_permissions()
 
     def get_queryset(self):
-        qs = Post.objects.select_related("author", "community")
-        my_posts = self.request.query_params.get("my_posts", "").lower()
-        if my_posts in {"true", "1"}:
+        qs = visible_posts(self.request.user)  # annotated + visibility-filtered
+        if self.action == "list" and self._my_posts():
             qs = qs.filter(author=self.request.user)
-        qs.order_by("created_at")
-        return qs
+        return qs  # Post.Meta.ordering already sorts newest first
+
+    # ------------------------------------------------------------------ caching
 
     def list(self, request, *args, **kwargs):
-        key = _list_cache_key(request=request)
+        # Responses contain per-user fields (upvoted, is_saved, drafts), so only
+        # anonymous responses are shared. Authenticated users hit the DB.
+        if request.user.is_authenticated:
+            return super().list(request, *args, **kwargs)
+
+        key = post_list_cache_key(request)
         data = cache.get(key)
         if data is not None:  # an empty list is a valid cached value
             return Response(data)
 
         response = super().list(request, *args, **kwargs)
-        cache.set(key, response.data, 30)
+        cache.set(key, response.data, POST_LIST_CACHE_TTL)
         return response
 
     def perform_create(self, serializer):
-        serializer.save(author=self.request.user)
-        invalidate_community_list_cache()
+        with transaction.atomic():
+            serializer.save(author=self.request.user)
+            invalidate_post_list_cache()
 
     def perform_update(self, serializer):
-        serializer.save()
-        invalidate_community_list_cache()
+        with transaction.atomic():
+            serializer.save()
+            invalidate_post_list_cache()
 
     def perform_destroy(self, instance):
-        instance.delete()
-        invalidate_community_list_cache()
+        with transaction.atomic():
+            instance.delete()
+            invalidate_post_list_cache()
 
-    def _toggle_vote(self, post, user, vote_field, opposite_vote_field):
-        votes = getattr(post, vote_field)
-        if votes.filter(pk=user.pk).exists():
-            votes.remove(user)
-        else:
-            votes.add(user)
-            getattr(post, opposite_vote_field).remove(user)
+    # ------------------------------------------------------------------ voting
 
-        return Response(self.get_serializer(post).data)
+    def _toggle_vote(self, post, user, vote_field, opposite_field):
+        with transaction.atomic():
+            # lock the post row so two requests from one user can't interleave
+            Post.objects.select_for_update().get(pk=post.pk)
+            votes = getattr(post, vote_field)
+            if votes.filter(pk=user.pk).exists():
+                votes.remove(user)
+            else:
+                votes.add(user)
+                getattr(post, opposite_field).remove(user)
+
+        # re-run the annotated queryset so counts and flags reflect the change
+        fresh = self.get_queryset().get(pk=post.pk)
+        return Response(self.get_serializer(fresh).data)
 
     @action(methods=["POST"], detail=True, permission_classes=[IsAuthenticated])
     def upvote(self, request, pk=None):
-        post = self.get_object()
-        return self._toggle_vote(post, request.user, "upvote", "downvote")
+        return self._toggle_vote(self.get_object(), request.user, "upvote", "downvote")
 
     @action(methods=["POST"], detail=True, permission_classes=[IsAuthenticated])
     def downvote(self, request, pk=None):
-        post = self.get_object()
-        return self._toggle_vote(post, request.user, "downvote", "upvote")
+        return self._toggle_vote(self.get_object(), request.user, "downvote", "upvote")
+
+    @action(
+        methods=["GET"],
+        detail=False,
+        permission_classes=[IsAuthenticated],
+        url_path=r"user-posts/(?P<username>[^/]+)",
+    )
+    def user_posts(self, request, username=None):
+        qs = self.get_queryset().filter(author__username=username)
+        serializer = self.get_serializer(qs, many=True)
+        return Response(serializer.data)
 
 
-class PollOptionViewSet(ModelViewSet):
+class PollOptionViewSet(viewsets.GenericViewSet):
+    """Voting only. Options are created with their post, never on their own."""
+
     permission_classes = [IsAuthenticated]
     serializer_class = PollOptionSerializer
-    queryset = PollOption.objects.all()
+
+    def get_queryset(self):
+        # only options of posts this user is allowed to see
+        return PollOption.objects.select_related("post").filter(
+            post__in=visible_posts(self.request.user).values("pk")
+        )
 
     @action(detail=True, methods=["post"])
     def vote(self, request, pk=None):
-        poll_option = self.get_object()
-        vote = PollVote.objects.filter(
-            option__post=poll_option.post,
-            user=request.user,
-        ).first()
-        if vote is None:
-            PollVote.objects.create(option=poll_option, user=request.user)
-        elif vote.option == poll_option:
-            vote.is_active = not vote.is_active
-            vote.save(update_fields=["is_active"])
-        else:
-            vote.is_active = True
-            vote.option = poll_option
-            vote.save(update_fields=["is_active", "option"])
+        option = self.get_object()
+        user = request.user
 
-        vote_count = poll_option.option_votes.filter(is_active=True).count()
+        try:
+            already_voted = PollVote.objects.filter(
+                option=option, user=user, is_active=True
+            ).exists()
+            if already_voted:
+                retract_vote(
+                    user, option.post_id
+                )  # clicking your choice again retracts it
+            else:
+                cast_vote(user, option)  # new vote, or move to a different option
+        except DjangoValidationError as error:
+            raise ValidationError(error.messages) from error
+
+        active = PollVote.objects.filter(is_active=True)
         return Response(
-            {"votes": vote_count, "total": vote_count},
+            {
+                "votes": active.filter(option=option).count(),
+                "total": active.filter(post_id=option.post_id).count(),
+                "voted": active.filter(option=option, user=user).exists(),
+            },
             status=status.HTTP_200_OK,
         )
 
@@ -113,14 +158,15 @@ class SavedPostViewSet(ModelViewSet):
 
     def get_queryset(self):
         return SavedPost.objects.filter(user=self.request.user).select_related(
-            "post",
-            "post__author",
-            "post__community",
-            "user",
+            "post", "post__author", "post__community", "user"
         )
 
     def perform_create(self, serializer):
-        serializer.save(user=self.request.user)
+        try:
+            with transaction.atomic():
+                serializer.save(user=self.request.user)
+        except IntegrityError as error:  # race between validate and insert
+            raise ValidationError({"post_id": "This post is already saved."}) from error
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -132,8 +178,8 @@ class SavedPostViewSet(ModelViewSet):
         return Response(data, status=status.HTTP_201_CREATED, headers=headers)
 
     def destroy(self, request, *args, **kwargs):
-        post = Post.objects.filter(id=self.kwargs["pk"]).first()
-        instance = SavedPost.objects.filter(post=post).first()
-        if instance is not None:
-            self.perform_destroy(instance)
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        # pk is the *post* id here (as your client uses it), scoped to the caller
+        pk = str(self.kwargs["pk"])
+        if pk.isdigit():
+            SavedPost.objects.filter(user=request.user, post_id=int(pk)).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)  # idempotent

@@ -1,5 +1,6 @@
 import colorsys
 import random
+
 from django.contrib.auth import get_user_model
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
@@ -8,10 +9,31 @@ from django.utils.text import slugify
 User = get_user_model()
 
 
+def generate_colorful_hex():
+    hue = random.random()
+    saturation = random.uniform(0.7, 1.0)
+    lightness = random.uniform(0.45, 0.65)
+    r, g, b = colorsys.hls_to_rgb(hue, lightness, saturation)
+    return f"#{int(r * 255):02x}{int(g * 255):02x}{int(b * 255):02x}"
+
+
+def unique_slugify(instance, value, fallback="item", max_length=255):
+    """Return a slug for `value` that is unique among instance's model."""
+    # leave room for a "-123456" style suffix
+    base = slugify(value)[: max_length - 8] or fallback
+    slug = base
+    model = type(instance)
+    n = 2
+    while model.objects.filter(slug=slug).exclude(pk=instance.pk).exists():
+        slug = f"{base}-{n}"
+        n += 1
+    return slug
+
+
 class Category(models.Model):
     name = models.CharField(max_length=255)
     slug = models.SlugField(max_length=255, unique=True, blank=True)
-    description = models.TextField(blank=True, null=True)
+    description = models.TextField(blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -21,7 +43,7 @@ class Category(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.slug:
-            self.slug = slugify(self.name)
+            self.slug = unique_slugify(self, self.name, fallback="category")
         super().save(*args, **kwargs)
 
 
@@ -50,7 +72,7 @@ class Community(models.Model):
         blank=True,
         related_name="communities",
     )
-    color = models.CharField(max_length=7, default="#137CC2")  # Hex color code
+    color = models.CharField(max_length=7, default=generate_colorful_hex)  # hex code
 
     class Meta:
         ordering = ["-created_at"]
@@ -60,8 +82,7 @@ class Community(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.slug:
-            self.slug = slugify(self.name)
-            self.color = generate_colorful_hex()
+            self.slug = unique_slugify(self, self.name, fallback="community")
         super().save(*args, **kwargs)
 
     @property
@@ -69,10 +90,14 @@ class Community(models.Model):
         return self.members.filter(is_active=True).count()
 
     def is_member(self, user):
+        if user is None or not user.is_authenticated:
+            return False
         return self.members.filter(user=user, is_active=True).exists()
 
     def can_manage(self, user):
-        if self.creator == user:
+        if user is None or not user.is_authenticated:
+            return False
+        if self.creator_id == user.pk:
             return True
         return self.members.filter(
             user=user,
@@ -103,15 +128,11 @@ class CommunityMember(models.Model):
     is_active = models.BooleanField(default=True)
 
     class Meta:
-        unique_together = ("community", "user")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["community", "user"], name="unique_community_member"
+            )
+        ]
 
     def __str__(self):
         return f"{self.user} -> {self.community}"
-
-
-def generate_colorful_hex():
-    h = random.random()
-    s = random.uniform(0.7, 1.0)
-    l = random.uniform(0.45, 0.65)
-    r, g, b = colorsys.hls_to_rgb(h, l, s)
-    return f"#{int(r*255):02x}{int(g*255):02x}{int(b*255):02x}"
