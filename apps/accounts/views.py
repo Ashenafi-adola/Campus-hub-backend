@@ -4,8 +4,9 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.transaction import atomic
+from django.shortcuts import get_object_or_404
 from django.utils.crypto import constant_time_compare
-from rest_framework import generics, status
+from rest_framework import generics, status, viewsets
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -18,10 +19,12 @@ from .models import (
     OTPBlockedError,
     OTPExpiredError,
     OTPInvalidError,
+    UserProfile,
 )
 from .serializers import (
     CurrentUserSerializer,
     LogoutSerializer,
+    ProfileSerializer,
     UserRegistrationSerializer,
 )
 from .tokens import PasswordResetToken
@@ -150,6 +153,22 @@ class GetCurrentUserAPIView(generics.RetrieveAPIView):
         return User.objects.select_related("profile").get(pk=self.request.user.pk)
 
 
+class ProfileViewSet(viewsets.ModelViewSet):
+    queryset = UserProfile.objects.all()
+    permission_classes = [IsAuthenticated]
+    serializer_class = ProfileSerializer
+    lookup_field = "username"
+    lookup_value_regex = r"[^/]+"
+
+    def get_object(self):
+        profile = get_object_or_404(
+            self.get_queryset(),
+            user__username=self.kwargs["username"],
+        )
+        self.check_object_permissions(self.request, profile)
+        return profile
+
+
 class RequestPasswordResetView(APIView):
     permission_classes: ClassVar[list[type[BasePermission]]] = [AllowAny]
     throttle_classes: ClassVar[list] = [ScopedRateThrottle]
@@ -219,5 +238,58 @@ class ConfirmPasswordResetView(APIView):
         successful_password_reset(user.email)
         return Response(
             {"detail": "Password has been reset successfully."},
+            status=status.HTTP_200_OK,
+        )
+
+
+class ChangePasswordAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "change_password"
+
+    def post(self, request):
+        old_password = request.data.get("old_password")
+        new_password = request.data.get("new_password")
+        user = request.user
+
+        if (
+            not isinstance(old_password, str)
+            or not isinstance(new_password, str)
+            or not old_password
+            or not new_password
+        ):
+            return Response(
+                {"detail": "Old and new passwords are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not user.check_password(old_password):
+            message = "Your current password is incorrect."
+            return Response(
+                {"detail": message, "old": [message]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if old_password == new_password:
+            message = "The new password must be different from the current one."
+            return Response(
+                {"detail": message, "new": [message]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            password_validation.validate_password(new_password, user)
+        except DjangoValidationError as exc:
+            messages = list(exc.messages)  # `.message` doesn't exist on list errors
+            return Response(
+                {"detail": messages[0], "new": messages},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user.set_password(new_password)
+        user.save(update_fields=["password"])
+        successful_password_reset(user.email)
+        return Response(
+            {"detail": "Password changed successfully."},
             status=status.HTTP_200_OK,
         )

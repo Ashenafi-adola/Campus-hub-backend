@@ -5,7 +5,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import (
@@ -68,6 +68,18 @@ class ViewTestCase(TestCase):
         if user is not None:
             force_authenticate(request, user=user)
         return view.as_view()(request)
+
+
+class TestProfileViewSet(TestCase):
+    def test_retrieves_profile_for_username_containing_a_dot(self):
+        user = make_user(username="leo.martinez")
+        client = APIClient()
+        client.force_authenticate(user=user)
+
+        response = client.get("/api/v1/auth/profile/leo.martinez/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["user"], user.pk)
 
 
 # --------------------------------------------------------------------------- #
