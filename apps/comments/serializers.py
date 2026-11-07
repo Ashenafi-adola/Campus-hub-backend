@@ -1,24 +1,26 @@
 from rest_framework import serializers
 
-from apps.accounts.serializers import CurrentUserSerializer
+from apps.accounts.serializers import (
+    CurrentUserSerializer,
+)  # consider a public/minimal author serializer
 from apps.posts.models import Post
 
 from .models import Comment
 
 
 class CommentSerializer(serializers.ModelSerializer):
-    upvote = serializers.SerializerMethodField()
-    downvote = serializers.SerializerMethodField()
     author = serializers.SerializerMethodField()
-    score = serializers.SerializerMethodField()
-    replies = serializers.SerializerMethodField()
     post = serializers.PrimaryKeyRelatedField(queryset=Post.objects.all())
     parent = serializers.PrimaryKeyRelatedField(
-        queryset=Comment.objects.all(),
-        required=False,
-        allow_null=True,
+        queryset=Comment.objects.all(), required=False, allow_null=True
     )
-    accepted = serializers.BooleanField(required=False, default=False)
+    accepted = serializers.BooleanField(
+        read_only=True
+    )  # changed via a dedicated, permission-checked action
+    upvote = serializers.SerializerMethodField()
+    downvote = serializers.SerializerMethodField()
+    score = serializers.SerializerMethodField()
+    replies = serializers.SerializerMethodField()
     upvoted = serializers.SerializerMethodField()
     downvoted = serializers.SerializerMethodField()
 
@@ -39,43 +41,67 @@ class CommentSerializer(serializers.ModelSerializer):
             "upvoted",
             "downvoted",
         ]
-        read_only_fields = [
-            "author",
-            "created_at",
-            "upvote",
-            "downvote",
-            "score",
-            "replies",
-            "accepted",
-            "upvoted",
-            "downvoted",
-        ]
+        read_only_fields = ["id", "created_at"]
 
+    # ---- validation ----
+    def validate_content(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Comment content cannot be empty.")
+        return value
+
+    def validate(self, attrs):
+        if self.instance is not None:
+            # post/parent are immutable after creation
+            for field in ("post", "parent"):
+                if field in attrs and attrs[field] != getattr(self.instance, field):
+                    raise serializers.ValidationError(
+                        {field: f"{field} cannot be changed."}
+                    )
+            return attrs
+
+        parent = attrs.get("parent")
+        if parent is not None and parent.post_id != attrs["post"].pk:
+            raise serializers.ValidationError(
+                {"parent": "A reply must belong to the same post as its parent."}
+            )
+        return attrs
+
+    # ---- read-only computed fields ----
     def get_author(self, obj):
-        author = obj.author
-        return CurrentUserSerializer(author, context=self.context).data
-
-    def get_score(self, obj):
-        return obj.upvote.count() - obj.downvote.count()
-
-    def get_replies(self, obj):
-        replies = obj.replies.all()
-        return CommentSerializer(replies, many=True, context=self.context).data
-
-    def get_upvoted(self, obj):
-        request = self.context.get("request")
-        if request is None or not getattr(request.user, "is_authenticated", False):
-            return False
-        return obj.upvote.filter(pk=request.user.pk).exists()
-
-    def get_downvoted(self, obj):
-        request = self.context.get("request")
-        if request is None or not getattr(request.user, "is_authenticated", False):
-            return False
-        return obj.downvote.filter(pk=request.user.pk).exists()
+        return CurrentUserSerializer(obj.author, context=self.context).data
 
     def get_upvote(self, obj):
-        return obj.upvote.count()
+        count = getattr(obj, "upvote_count", None)
+        return obj.upvote.count() if count is None else count
 
     def get_downvote(self, obj):
-        return obj.downvote.count()
+        count = getattr(obj, "downvote_count", None)
+        return obj.downvote.count() if count is None else count
+
+    def get_score(self, obj):
+        return self.get_upvote(obj) - self.get_downvote(obj)
+
+    def get_replies(self, obj):
+        return CommentSerializer(
+            obj.replies.all(), many=True, context=self.context
+        ).data
+
+    def _user(self):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        return user if user is not None and user.is_authenticated else None
+
+    def get_upvoted(self, obj):
+        user = self._user()
+        if user is None:
+            return False
+        flag = getattr(obj, "is_upvoted", None)
+        return obj.upvote.filter(pk=user.pk).exists() if flag is None else flag
+
+    def get_downvoted(self, obj):
+        user = self._user()
+        if user is None:
+            return False
+        flag = getattr(obj, "is_downvoted", None)
+        return obj.downvote.filter(pk=user.pk).exists() if flag is None else flag
