@@ -42,6 +42,6 @@ channels-redis>=4.2,<5.0
 # ==============================
 gunicorn>=23.0,<24.0
 whitenoise>=6.9,<7.0
-
+django-anymail
 black
 ruff

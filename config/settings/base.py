@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     "django_filters",
     "drf_spectacular",
     "channels",
+    "anymail",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
