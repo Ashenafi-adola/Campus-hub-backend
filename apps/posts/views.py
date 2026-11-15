@@ -1,9 +1,13 @@
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import F, Q
+from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
+from rest_framework.filters import OrderingFilter, SearchFilter
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
@@ -22,9 +26,21 @@ from .models import PollOption, PollVote, Post, SavedPost
 from .serializers import PollOptionSerializer, PostSerializer, SavedPostSerializer
 
 
+class PostPagination(PageNumberPagination):
+    page_size = 10
+    page_size_query_param = "page_size"
+    max_page_size = 100
+
+
 class PostViewSet(ModelViewSet):
     permission_classes = [IsAuthenticatedOrReadOnly, IsPostAuthorOrReadOnly]
     serializer_class = PostSerializer
+    pagination_class = PostPagination
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filterset_fields = ["post_type", "answered"]
+    search_fields = ["title", "content", "author__username", "community__name"]
+    ordering_fields = ["score", "created_at"]
+    ordering = ("-created_at", "-pk")
 
     def _my_posts(self) -> bool:
         value = self.request.query_params.get("my_posts", "").lower()
@@ -37,8 +53,16 @@ class PostViewSet(ModelViewSet):
 
     def get_queryset(self):
         qs = visible_posts(self.request.user)  # annotated + visibility-filtered
-        if self.action == "list" and self._my_posts():
-            qs = qs.filter(author=self.request.user)
+        qs = qs.annotate(score=F("upvote_count") - F("downvote_count"))
+        if self.action in {"list", "popular"} and self.request.user.is_authenticated:
+            if self.action == "list" and self._my_posts():
+                qs = qs.filter(author=self.request.user)
+            else:
+                qs = qs.filter(
+                    Q(in_community=True)
+                    | Q(community__creator=self.request.user)
+                    | Q(author=self.request.user)
+                )
         return qs  # Post.Meta.ordering already sorts newest first
 
     # ------------------------------------------------------------------ caching
@@ -106,6 +130,21 @@ class PostViewSet(ModelViewSet):
     )
     def user_posts(self, request, username=None):
         qs = self.get_queryset().filter(author__username=username)
+        qs = self.filter_queryset(qs)
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        serializer = self.get_serializer(qs, many=True)
+        return Response(serializer.data)
+
+    @action(methods=["GET"], detail=False, permission_classes=[IsAuthenticated])
+    def popular(self, request):
+        qs = self.get_queryset().order_by("-score", "-created_at", "-pk")
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
         serializer = self.get_serializer(qs, many=True)
         return Response(serializer.data)
 

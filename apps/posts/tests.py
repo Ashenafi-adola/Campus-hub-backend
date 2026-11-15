@@ -10,7 +10,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from apps.communities.models import Community
+from apps.communities.models import Community, CommunityMember
 from apps.posts.models import PollOption, PollVote, Post, SavedPost
 from apps.posts.serializers import (
     PollOptionSerializer,
@@ -512,6 +512,171 @@ class PostViewSetTests(TestCase):
             content="the content of the post is this",
         )
         self.client = APIClient()
+
+    def test_posts_list_is_paginated(self):
+        for index in range(2):
+            Post.objects.create(
+                author=self.author,
+                community=self.community,
+                title=f"Pagination post {index}",
+                content="Post content.",
+            )
+        self.client.force_authenticate(user=self.author)
+
+        response = self.client.get(
+            reverse("post-list"),
+            {"my_posts": "true", "page_size": 1},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 3)
+        self.assertEqual(len(response.data["results"]), 1)
+        self.assertIsNotNone(response.data["next"])
+        self.assertIsNone(response.data["previous"])
+
+        next_page = self.client.get(response.data["next"])
+        self.assertEqual(next_page.status_code, status.HTTP_200_OK)
+        self.assertNotEqual(
+            response.data["results"][0]["id"],
+            next_page.data["results"][0]["id"],
+        )
+
+    def test_authenticated_feed_only_includes_relevant_communities_and_own_posts(self):
+        CommunityMember.objects.create(
+            community=self.community,
+            user=self.other_user,
+        )
+        unrelated_community = Community.objects.create(
+            name="Unrelated Community",
+            description="A community the user has not joined.",
+            creator=self.author,
+        )
+        Post.objects.create(
+            author=self.author,
+            community=unrelated_community,
+            title="Unrelated post",
+            content="Not relevant to this user.",
+        )
+        own_post = Post.objects.create(
+            author=self.other_user,
+            community=unrelated_community,
+            title="My post",
+            content="My own post.",
+        )
+        self.client.force_authenticate(user=self.other_user)
+
+        response = self.client.get(reverse("post-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 2)
+        self.assertEqual(
+            [post["id"] for post in response.data["results"]],
+            [own_post.pk, self.post.pk],
+        )
+
+    def test_user_posts_action_is_paginated(self):
+        Post.objects.create(
+            author=self.author,
+            community=self.community,
+            title="Another author post",
+            content="Post content.",
+        )
+        self.client.force_authenticate(user=self.author)
+
+        response = self.client.get(
+            reverse("post-user-posts", kwargs={"username": self.author.username}),
+            {"page_size": 1},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 2)
+        self.assertEqual(len(response.data["results"]), 1)
+        self.assertIsNotNone(response.data["next"])
+
+    def test_popular_action_returns_relevant_posts_by_vote_score(self):
+        CommunityMember.objects.create(
+            community=self.community,
+            user=self.other_user,
+        )
+        popular_post = Post.objects.create(
+            author=self.author,
+            community=self.community,
+            title="Popular post",
+            content="Relevant and popular.",
+        )
+        popular_post.upvote.add(self.author, self.other_user)
+
+        unrelated_community = Community.objects.create(
+            name="Unrelated Community",
+            description="A community the user has not joined.",
+            creator=self.author,
+        )
+        unrelated_post = Post.objects.create(
+            author=self.author,
+            community=unrelated_community,
+            title="Unrelated popular post",
+            content="Popular, but not relevant.",
+        )
+        unrelated_post.upvote.add(self.author, self.other_user)
+        self.client.force_authenticate(user=self.other_user)
+
+        response = self.client.get(reverse("post-popular"), {"page_size": 1})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 2)
+        self.assertEqual(response.data["results"][0]["id"], popular_post.pk)
+        self.assertIsNotNone(response.data["next"])
+
+    def test_popular_action_requires_authentication(self):
+        response = self.client.get(reverse("post-popular"))
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_posts_list_filters_search_type_answered_and_score_ordering(self):
+        highest_scoring = Post.objects.create(
+            author=self.author,
+            community=self.community,
+            title="Post with votes",
+            content="Searchable post content.",
+            post_type="question",
+            answered=False,
+        )
+        highest_scoring.upvote.add(self.author, self.other_user)
+        Post.objects.create(
+            author=self.author,
+            community=self.community,
+            title="Answered post",
+            content="Searchable post content.",
+            post_type="question",
+            answered=True,
+        )
+        Post.objects.create(
+            author=self.author,
+            community=self.community,
+            title="Discussion post",
+            content="Searchable post content.",
+            post_type="discussion",
+            answered=False,
+        )
+
+        response = self.client.get(
+            reverse("post-list"),
+            {
+                "page": 1,
+                "page_size": 10,
+                "search": "post",
+                "ordering": "-score",
+                "post_type": "question",
+                "answered": "false",
+            },
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 2)
+        self.assertEqual(
+            [post["id"] for post in response.data["results"]],
+            [highest_scoring.pk, self.post.pk],
+        )
 
     def test_authenticated_user_can_create_post_for_community(self):
         self.client.force_authenticate(user=self.author)
