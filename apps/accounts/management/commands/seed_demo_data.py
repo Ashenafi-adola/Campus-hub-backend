@@ -1,547 +1,303 @@
+"""
+Seed the User, UserProfile and UserSettings tables.
+
+Place this file at:
+    <your_users_app>/management/commands/seed_users.py
+
+Run this FIRST, before `seed_communities` and `seed_posts`. Those commands
+reuse every user whose username starts with `seed_user_`, so the users
+created here become the creators, members, authors and voters.
+
+Usage:
+    python manage.py seed_users                      # 200 users, unusable passwords
+    python manage.py seed_users --count 500
+    python manage.py seed_users --password devpass1  # every seed user can log in with this
+    python manage.py seed_users --clear --seed 7     # wipe seeded users, reproducible rerun
+
+Notes:
+    * Login is by email: seed_user_N@example.com
+    * Idempotent: users that already exist are skipped, and any seed user that
+      is missing a profile or settings row gets one.
+    * Rows are written with bulk_create(), which does not fire post_save
+      signals, so this works even if you auto-create profiles/settings in a
+      signal (it checks for existing rows and never creates duplicates).
+    * `--clear` deletes the seed users; communities, memberships, posts and
+      votes they own cascade-delete with them.
+"""
+
+import random
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.utils import timezone
 
-from apps.accounts.models import EmailVerificationOTP, UserProfile, UserSettings
-from apps.comments.models import Comment
-from apps.communities.models import Category, Community, CommunityMember
-from apps.posts.models import Post
+from apps.accounts.models import UserProfile, UserSettings  # <- adjust app name
 
 User = get_user_model()
 
+SEED_USER_PREFIX = "seed_user_"
+EMAIL_DOMAIN = "example.com"
+
+# Edit these pools freely.
+FIRST_NAMES = [
+    "Abel",
+    "Selam",
+    "Dawit",
+    "Hanna",
+    "Yonas",
+    "Meron",
+    "Samuel",
+    "Liya",
+    "Nahom",
+    "Betty",
+    "Kaleb",
+    "Tigist",
+    "Biruk",
+    "Eden",
+    "Henok",
+    "Ruth",
+    "Amanuel",
+    "Bethel",
+    "Ephrem",
+    "Mihret",
+    "Fikru",
+    "Sara",
+    "Tsegaye",
+    "Rahel",
+    "Daniel",
+    "Emma",
+    "Michael",
+    "Sophia",
+    "James",
+    "Olivia",
+    "David",
+    "Amina",
+    "Omar",
+    "Fatima",
+    "Ahmed",
+    "Zainab",
+    "Ibrahim",
+    "Maryam",
+    "John",
+    "Grace",
+    "Peter",
+    "Mercy",
+    "Kofi",
+    "Ama",
+    "Chen",
+    "Mei",
+    "Raj",
+    "Priya",
+    "Carlos",
+    "Lucia",
+]
+LAST_NAMES = [
+    "Tesfaye",
+    "Bekele",
+    "Alemu",
+    "Girma",
+    "Haile",
+    "Tadesse",
+    "Mengistu",
+    "Abebe",
+    "Kebede",
+    "Desta",
+    "Wolde",
+    "Assefa",
+    "Getachew",
+    "Mulugeta",
+    "Negash",
+    "Yilma",
+    "Smith",
+    "Johnson",
+    "Brown",
+    "Williams",
+    "Hassan",
+    "Ali",
+    "Mohammed",
+    "Khan",
+    "Okafor",
+    "Mensah",
+    "Nkosi",
+    "Wang",
+    "Li",
+    "Patel",
+    "Garcia",
+    "Martinez",
+]
+UNIVERSITIES = [
+    "Addis Ababa University",
+    "Adama Science and Technology University",
+    "Bahir Dar University",
+    "Jimma University",
+    "Haramaya University",
+    "Hawassa University",
+    "University of Gondar",
+    "Mekelle University",
+    "Ambo University",
+    "Debre Berhan University",
+]
+BIOS = [
+    "Student, coffee enthusiast and aspiring builder of useful things.",
+    "Always up for a good study session or a late-night project.",
+    "Here to learn, meet people and join clubs that match my interests.",
+    "Curious about everything. Currently juggling classes and side projects.",
+    "Big fan of weekend hikes, good books and campus events.",
+    "Trying to make the most of university life, one club at a time.",
+    "",  # some users leave the bio empty
+    "",
+]
+LANGUAGES = ["en", "en", "en", "en", "am", "om", "fr", "ar"]
+
 
 class Command(BaseCommand):
-    help = "Seed realistic demo records for every CampusHub application."
+    help = "Seed users together with their profiles and settings."
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--count", type=int, default=200, help="Number of seed users (default 200)"
+        )
+        parser.add_argument(
+            "--password",
+            type=str,
+            default=None,
+            help="Password for all seed users. Omit for unusable passwords.",
+        )
+        parser.add_argument(
+            "--days",
+            type=int,
+            default=180,
+            help="Spread created_at over this many past days (default 180)",
+        )
+        parser.add_argument(
+            "--clear", action="store_true", help="Delete previously seeded users first"
+        )
+        parser.add_argument(
+            "--seed", type=int, default=None, help="Random seed for reproducible output"
+        )
 
     @transaction.atomic
-    def handle(self, *args, **options):
-        users = self.seed_users()
-        categories = self.seed_categories()
-        communities = self.seed_communities(users, categories)
-        posts = self.seed_posts(users, communities)
-        comments = self.seed_comments(users, posts)
-        self.seed_votes(users, posts, comments)
+    def handle(self, *args, **opts):
+        if opts["seed"] is not None:
+            random.seed(opts["seed"])
+
+        if opts["clear"]:
+            deleted, _ = User.objects.filter(
+                username__startswith=SEED_USER_PREFIX
+            ).delete()
+            self.stdout.write(self.style.WARNING(f"Cleared {deleted} seeded objects."))
+
+        users_created = self._create_users(
+            opts["count"], opts["password"], opts["days"]
+        )
+        profiles_created = self._create_profiles()
+        settings_created = self._create_settings()
 
         self.stdout.write(
             self.style.SUCCESS(
-                "Demo data is ready: "
-                f"{User.objects.count()} users, "
-                f"{EmailVerificationOTP.objects.count()} verification records, "
-                f"{Category.objects.count()} categories, "
-                f"{Community.objects.count()} communities, "
-                f"{CommunityMember.objects.count()} memberships, "
-                f"{Post.objects.count()} posts, "
-                f"{Comment.objects.count()} comments."
+                f"Done: {users_created} users, {profiles_created} profiles, "
+                f"{settings_created} settings created."
             )
         )
-        self.stdout.write("Demo account password: CampusHubDemo2026!")
+        if opts["password"]:
+            self.stdout.write(
+                f"Log in with e.g. seed_user_1@{EMAIL_DOMAIN} / {opts['password']}"
+            )
 
-    def seed_categories(self):
-        records = [
-            (
-                "Computer Science",
-                "Programming, computing courses, software projects, and technology.",
-            ),
-            (
-                "Engineering and Robotics",
-                "Hands-on engineering, electronics, makerspaces, and robotics.",
-            ),
-            (
-                "Environment and Sustainability",
-                "Campus sustainability, conservation, and environmental projects.",
-            ),
-            (
-                "Biology and Health",
-                "Biology, health sciences, laboratory work, and public health.",
-            ),
-            (
-                "Arts and Design",
-                "Creative practice, visual arts, design, and portfolio development.",
-            ),
-            (
-                "Career Development",
-                "Internships, job applications, interviews, and professional growth.",
-            ),
-            (
-                "Social and Recreation",
-                "Books, games, meetups, and other ways to connect on campus.",
-            ),
-            (
-                "Physics and Mathematics",
-                "Physics, mathematics, problem solving, and study support.",
-            ),
+    # ------------------------------------------------------------------ users
+
+    def _create_users(self, count, password, days):
+        # Hash once and reuse: PBKDF2 per user would take minutes for hundreds of users.
+        # make_password(None) yields an unusable password.
+        password_hash = make_password(password)
+
+        wanted = [
+            (f"{SEED_USER_PREFIX}{i}", f"{SEED_USER_PREFIX}{i}@{EMAIL_DOMAIN}")
+            for i in range(1, count + 1)
         ]
-        categories = []
-        for name, description in records:
-            category, _ = Category.objects.update_or_create(
-                slug=name.lower().replace(" ", "-"),
-                defaults={"name": name, "description": description},
+        existing_usernames = set(
+            User.objects.filter(username__in=[u for u, _ in wanted]).values_list(
+                "username", flat=True
             )
-            categories.append(category)
-        return categories
-
-    def seed_users(self):
-        records = [
-            (
-                "maya.chen",
-                "Maya",
-                "Chen",
-                "Computer science student building accessible campus tools.",
-            ),
-            (
-                "jordan.patel",
-                "Jordan",
-                "Patel",
-                "Mechanical engineering student and robotics club volunteer.",
-            ),
-            (
-                "amina.hassan",
-                "Amina",
-                "Hassan",
-                "Biology major interested in urban gardens and public health.",
-            ),
-            (
-                "leo.martinez",
-                "Leo",
-                "Martinez",
-                "Design student who enjoys photography and community projects.",
-            ),
-            (
-                "priya.nair",
-                "Priya",
-                "Nair",
-                "Economics student sharing internship and study advice.",
-            ),
-            (
-                "sam.williams",
-                "Sam",
-                "Williams",
-                "Literature student, peer tutor, and enthusiastic board gamer.",
-            ),
-            (
-                "noah.kim",
-                "Noah",
-                "Kim",
-                "Physics student who spends weekends on the climbing wall.",
-            ),
-            (
-                "ella.brooks",
-                "Ella",
-                "Brooks",
-                "Environmental science student working on campus sustainability.",
-            ),
-        ]
-        users = []
-        for username, first_name, last_name, bio in records:
-            user, created = User.objects.get_or_create(
-                email=f"{username}@example.edu",
-                defaults={
-                    "username": username,
-                    "is_verified": True,
-                },
+        )
+        existing_emails = set(
+            User.objects.filter(email__in=[e for _, e in wanted]).values_list(
+                "email", flat=True
             )
-            if created:
-                user.set_password("CampusHubDemo2026!")
-                user.save(update_fields=["password"])
-            users.append(user)
+        )
 
-            UserProfile.objects.get_or_create(
-                user=user,
-                defaults={
-                    "first_name": first_name,
-                    "last_name": last_name,
-                    "bio": bio,
-                },
+        now = timezone.now()
+        new_users = []
+        for username, email in wanted:
+            if username in existing_usernames or email in existing_emails:
+                continue
+            user = User(
+                username=username,
+                email=email,
+                password=password_hash,
+                is_verified=random.random() < 0.9,
+                is_staff=False,
+                is_active=random.random() < 0.97,
             )
-            UserSettings.objects.get_or_create(user=user)
+            user._seed_created_at = now - timedelta(days=random.uniform(1, days))
+            new_users.append(user)
 
-            EmailVerificationOTP.objects.get_or_create(
-                user=user,
-                defaults={
-                    "code": make_password("000000"),
-                    "is_used": True,
-                    "is_active": False,
-                },
+        User.objects.bulk_create(new_users, batch_size=500)
+
+        # auto_now_add stamps "now" on insert, so backdate afterwards.
+        for user in new_users:
+            user.created_at = user._seed_created_at
+        User.objects.bulk_update(new_users, ["created_at"], batch_size=500)
+        return len(new_users)
+
+    # ------------------------------------------------------------------ profiles
+
+    def _create_profiles(self):
+        users = list(
+            User.objects.filter(
+                username__startswith=SEED_USER_PREFIX, profile__isnull=True
             )
-        return users
-
-    def seed_communities(self, users, categories):
-        records = [
-            (
-                "Computer Science Study Hall",
-                "A friendly space for course questions, project partners, and practical programming advice.",
-                0,
-                True,
-                0,
-                [
-                    "Be respectful and welcoming to learners at every level.",
-                    "Do not share exam answers or restricted course materials.",
-                ],
-                "#2563EB",
-            ),
-            (
-                "Campus Makers and Robotics",
-                "Build nights, beginner-friendly electronics, robotics competitions, and workshop notes.",
-                1,
-                False,
-                1,
-                [
-                    "Follow makerspace safety guidance.",
-                    "Credit collaborators when sharing projects.",
-                ],
-                "#EA580C",
-            ),
-            (
-                "Green Campus Collective",
-                "Students sharing realistic ideas for a cleaner, greener, more welcoming campus.",
-                7,
-                True,
-                2,
-                [
-                    "Keep discussions constructive and evidence-informed.",
-                    "Respect shared campus spaces during activities.",
-                ],
-                "#16A34A",
-            ),
-            (
-                "Biology and Health Sciences",
-                "Study support and conversations for students exploring biology, labs, and health.",
-                2,
-                False,
-                3,
-                [
-                    "Protect personal and confidential health information.",
-                    "Distinguish personal experience from professional advice.",
-                ],
-                "#DC2626",
-            ),
-            (
-                "Creative Arts Exchange",
-                "A place to share works in progress, find collaborators, and get thoughtful feedback.",
-                3,
-                False,
-                4,
-                [
-                    "Ask before giving critique, and keep feedback constructive.",
-                    "Credit artists and sources when sharing work.",
-                ],
-                "#9333EA",
-            ),
-            (
-                "Internships and Career Prep",
-                "Peer advice on applications, interviews, portfolios, and first internships.",
-                4,
-                True,
-                5,
-                [
-                    "Do not post private application or employer information.",
-                    "Keep advice supportive and honest.",
-                ],
-                "#0891B2",
-            ),
-            (
-                "Books, Games, and Good Company",
-                "Low-pressure meetups for readers, tabletop gamers, and curious people.",
-                5,
-                False,
-                6,
-                [
-                    "Make meetups inclusive and beginner-friendly.",
-                    "Respect spoilers and other members' preferences.",
-                ],
-                "#DB2777",
-            ),
-            (
-                "Physics Problem Solvers",
-                "Work through concepts together and make the hard problem sets less lonely.",
-                6,
-                False,
-                7,
-                [
-                    "Explain your reasoning and encourage collaborative learning.",
-                    "Do not share solutions to restricted assessments.",
-                ],
-                "#4F46E5",
-            ),
-        ]
-        communities = []
-        for (
-            name,
-            description,
-            creator_index,
-            featured,
-            category_index,
-            rules,
-            color,
-        ) in records:
-            community, _ = Community.objects.get_or_create(
-                slug=name.lower().replace(" ", "-"),
-                defaults={
-                    "name": name,
-                    "description": description,
-                    "creator": users[creator_index],
-                    "is_featured": featured,
-                    "member_limit": 250,
-                    "category": categories[category_index],
-                    "rules": rules,
-                    "color": color,
-                },
-            )
-            updated_fields = []
-            if community.category_id != categories[category_index].id:
-                community.category = categories[category_index]
-                updated_fields.append("category")
-            if community.rules != rules:
-                community.rules = rules
-                updated_fields.append("rules")
-            if community.color != color:
-                community.color = color
-                updated_fields.append("color")
-            if updated_fields:
-                community.save(update_fields=updated_fields)
-            communities.append(community)
-
-        for community_index, community in enumerate(communities):
-            for offset in range(5):
-                user = users[(community_index + offset) % len(users)]
-                role = "admin" if user == community.creator else "member"
-                CommunityMember.objects.get_or_create(
-                    community=community,
+        )
+        profiles = []
+        for user in users:
+            profiles.append(
+                UserProfile(
                     user=user,
-                    defaults={"role": role},
+                    first_name=random.choice(FIRST_NAMES),
+                    last_name=random.choice(LAST_NAMES),
+                    bio=random.choice(BIOS),
+                    university=random.choice(UNIVERSITIES),
                 )
-        return communities
-
-    def seed_posts(self, users, communities):
-        records = [
-            (
-                "Pairing up for the data structures midterm",
-                "question",
-                "I have started reviewing trees and graphs for next week's midterm. Would anyone like to meet twice this week and work through practice problems together?",
-                ["data-structures", "study-group", "midterm"],
-            ),
-            (
-                "A small project for the campus makers fair",
-                "question",
-                "Our team is prototyping a low-cost plant monitor with a microcontroller. We could use one more person comfortable with Python or basic soldering.",
-                ["robotics", "python", "makerspace"],
-            ),
-            (
-                "Compost pilot: volunteers wanted",
-                "question",
-                "The sustainability office is looking for students to help run a four-week compost pilot in the dining hall. Orientation is Thursday at 4 pm in the student union.",
-                ["sustainability", "volunteering", "campus"],
-            ),
-            (
-                "Tips for writing a clear lab report",
-                "question",
-                "I am finishing my first biology lab report and keep overexplaining the results section. What structure has helped you stay concise without leaving out important details?",
-                ["biology", "lab-report", "writing"],
-            ),
-            (
-                "Portfolio review afternoon next Wednesday",
-                "question",
-                "A few of us are meeting in the design studio to give each other kind, specific portfolio feedback. Bring one project you are comfortable discussing.",
-                ["design", "portfolio", "feedback"],
-            ),
-            (
-                "What helped you land your first internship?",
-                "question",
-                "I am preparing applications for summer roles and would love to hear what made the biggest difference for you: projects, referrals, interview practice, or something else?",
-                ["internships", "career-advice", "interviews"],
-            ),
-            (
-                "Friday board game night",
-                "question",
-                "We have the lounge booked from 6 to 9 pm this Friday. Bring a favorite game or just show up; we will have a few easy-to-learn options ready.",
-                ["board-games", "meetup", "social"],
-            ),
-            (
-                "A visual way to think about eigenvectors",
-                "discussion",
-                "I found a clear interactive explanation that helped the geometry click for me. What resources have made abstract linear algebra topics feel more intuitive?",
-                ["physics", "mathematics", "study-resources"],
-            ),
-            (
-                "Finding quieter places to study during finals",
-                "question",
-                "The library gets busy after lunch. Where have you found a reliable quiet spot with outlets, especially during exam week?",
-                ["study-spots", "finals", "campus"],
-            ),
-            (
-                "Photo walk: old campus and new buildings",
-                "discussion",
-                "A few of us are taking a relaxed photo walk on Saturday morning, starting by the clock tower. All cameras and experience levels welcome.",
-                ["photography", "campus", "meetup"],
-            ),
-            (
-                "Could our lab borrow a 3D printer?",
-                "question",
-                "We need a simple enclosure for a sensor project. Has anyone used the engineering lab printers, and do we need to book an induction first?",
-                ["engineering", "3d-printing", "makerspace"],
-            ),
-            (
-                "Share one change that made your commute easier",
-                "question",
-                "I am trying to make my bus-to-campus routine less rushed. Any advice on timing, bike parking, or good places to wait when it rains?",
-                ["commuting", "transportation", "campus"],
-            ),
-        ]
-        posts = []
-        for index, (title, post_type, content, tags) in enumerate(records):
-            community = communities[index % len(communities)]
-            post = Post.objects.create(
-                author=users[(index + 2) % len(users)],
-                community=community,
-                title=title,
-                content=content,
-                post_type=post_type,
-                status="published",
-                tags=tags,
             )
-            if post.tags != tags:
-                post.tags = tags
-                post.save(update_fields=["tags"])
-            posts.append(post)
-        return posts
+        UserProfile.objects.bulk_create(profiles, batch_size=500)
 
-    def seed_comments(self, users, posts):
-        records = [
-            (
-                0,
-                0,
-                None,
-                "I am in. Tuesday afternoon in the library works for me; I can bring a set of graph problems.",
-            ),
-            (
-                0,
-                3,
-                0,
-                "Tuesday works. I will add a few tree traversal questions to the shared notes.",
-            ),
-            (
-                1,
-                1,
-                None,
-                "I can help with the sensor code. I used a similar board for my first-year design project.",
-            ),
-            (
-                1,
-                1,
-                None,
-                "The makerspace has spare jumper wires and a couple of compatible temperature sensors.",
-            ),
-            (
-                2,
-                6,
-                None,
-                "I signed up for the Thursday orientation. Happy to share the volunteer schedule here afterward.",
-            ),
-            (
-                3,
-                2,
-                None,
-                "A separate short paragraph for each result made my last report much easier to follow.",
-            ),
-            (
-                3,
-                5,
-                5,
-                "That is helpful. I will move the interpretation into the discussion and keep the results factual.",
-            ),
-            (
-                4,
-                3,
-                None,
-                "Would 2 pm work? I can bring a few printed project sheets and some sticky notes.",
-            ),
-            (
-                5,
-                4,
-                None,
-                "A small project with a clear README gave me something concrete to discuss in interviews.",
-            ),
-            (
-                5,
-                7,
-                8,
-                "Seconding this. I also practiced explaining tradeoffs out loud with a friend.",
-            ),
-            (
-                6,
-                5,
-                None,
-                "I can bring Azul and a cooperative game that takes about half an hour to learn.",
-            ),
-            (
-                7,
-                6,
-                None,
-                "The rotation demos from the course site were useful alongside the geometric explanation.",
-            ),
-            (
-                8,
-                7,
-                None,
-                "The second floor of the science building is usually quiet after 3 pm, and the tables have outlets.",
-            ),
-            (
-                9,
-                3,
-                None,
-                "Count me in. The courtyard looks great in the morning light this time of year.",
-            ),
-            (
-                10,
-                1,
-                None,
-                "You need a short safety induction; there are open slots posted on the engineering lab page.",
-            ),
-            (
-                11,
-                7,
-                None,
-                "I started taking the earlier bus and use the covered bike racks by the east entrance.",
-            ),
-        ]
-        comments = []
-        for post_index, user_index, parent_index, content in records:
-            post = posts[post_index]
-            parent = comments[parent_index] if parent_index is not None else None
-            comment, _ = Comment.objects.get_or_create(
-                post=post,
-                author=users[user_index],
-                content=content,
-                defaults={"parent": parent},
+        # keep profile timestamps consistent with the account's
+        for profile, user in zip(profiles, users):
+            profile.created_at = user.created_at
+        UserProfile.objects.bulk_update(profiles, ["created_at"], batch_size=500)
+        return len(profiles)
+
+    # ------------------------------------------------------------------ settings
+
+    def _create_settings(self):
+        users = list(
+            User.objects.filter(
+                username__startswith=SEED_USER_PREFIX, settings__isnull=True
             )
-            comments.append(comment)
-
-        for post_index in (0, 3, 5):
-            accepted = Comment.objects.filter(
-                post=posts[post_index], parent__isnull=True
-            ).first()
-            if accepted:
-                accepted.accepted = True
-                accepted.save(update_fields=["accepted"])
-        return comments
-
-    def seed_votes(self, users, posts, comments):
-        for index, post in enumerate(posts):
-            for offset in range(1, 4):
-                voter = users[(index + offset) % len(users)]
-                if voter != post.author:
-                    post.upvote.add(voter)
-            if index in (3, 7, 10):
-                voter = users[(index + 5) % len(users)]
-                if voter != post.author:
-                    post.downvote.add(voter)
-
-        for index, comment in enumerate(comments):
-            voter = users[(index + 3) % len(users)]
-            if voter != comment.author:
-                comment.upvote.add(voter)
-            if index in (5, 11):
-                voter = users[(index + 6) % len(users)]
-                if voter != comment.author:
-                    comment.downvote.add(voter)
+        )
+        themes = [choice for choice, _ in UserSettings.Theme.choices]
+        settings = [
+            UserSettings(
+                user=user,
+                email_notifications=random.random() < 0.8,
+                push_notifications=random.random() < 0.7,
+                theme=random.choice(themes),
+                language=random.choice(LANGUAGES),
+            )
+            for user in users
+        ]
+        UserSettings.objects.bulk_create(settings, batch_size=500)
+        return len(settings)
