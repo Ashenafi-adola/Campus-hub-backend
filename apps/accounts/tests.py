@@ -1,6 +1,8 @@
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -17,6 +19,7 @@ from .models import (
     UserProfile,
     UserSettings,
 )
+from .permissions import CanEditOwnProfilePermission
 from .serializers import CurrentUserSerializer, UserRegistrationSerializer
 from .tokens import PasswordResetToken
 from .utils import send_otp
@@ -80,6 +83,82 @@ class TestProfileViewSet(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["user"], user.pk)
+
+    def test_owner_can_patch_own_profile(self):
+        user = make_user(username="owner")
+        client = APIClient()
+        client.force_authenticate(user=user)
+
+        response = client.patch(
+            "/api/v1/auth/profile/owner/",
+            {"bio": "Updated bio"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        user.profile.refresh_from_db()
+        self.assertEqual(user.profile.bio, "Updated bio")
+
+    def test_user_cannot_patch_another_users_profile(self):
+        owner = make_user(email="owner@example.com", username="owner")
+        other = make_user(email="other@example.com", username="other")
+        client = APIClient()
+        client.force_authenticate(user=other)
+
+        response = client.patch(
+            "/api/v1/auth/profile/owner/",
+            {"bio": "Unauthorized update"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        owner.profile.refresh_from_db()
+        self.assertNotEqual(owner.profile.bio, "Unauthorized update")
+
+    def test_anonymous_user_cannot_read_or_update_profiles(self):
+        make_user(username="owner")
+        client = APIClient()
+
+        read_response = client.get("/api/v1/auth/profile/owner/")
+        update_response = client.patch(
+            "/api/v1/auth/profile/owner/",
+            {"bio": "Anonymous update"},
+            format="json",
+        )
+
+        self.assertIn(
+            read_response.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+        self.assertIn(
+            update_response.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+
+    def test_permission_checks_profile_owner_by_user_id_without_profile_lookup(self):
+        user = make_user(username="no-profile")
+        user.profile.delete()
+        permission = CanEditOwnProfilePermission()
+        view = SimpleNamespace(kwargs={"username": user.username})
+        request = SimpleNamespace(method="PATCH", user=user)
+
+        self.assertTrue(
+            permission.has_object_permission(
+                request,
+                view,
+                SimpleNamespace(user_id=user.pk),
+            )
+        )
+
+    def test_permission_requires_authentication_even_for_safe_methods(self):
+        permission = CanEditOwnProfilePermission()
+        view = SimpleNamespace(kwargs={"username": "owner"})
+        anonymous_request = SimpleNamespace(
+            method="GET",
+            user=AnonymousUser(),
+        )
+
+        self.assertFalse(permission.has_permission(anonymous_request, view))
 
 
 # --------------------------------------------------------------------------- #

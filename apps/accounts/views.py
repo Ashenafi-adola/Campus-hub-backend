@@ -21,6 +21,7 @@ from .models import (
     OTPInvalidError,
     UserProfile,
 )
+from .permissions import CanEditOwnProfilePermission
 from .serializers import (
     CurrentUserSerializer,
     LogoutSerializer,
@@ -155,10 +156,11 @@ class GetCurrentUserAPIView(generics.RetrieveAPIView):
 
 class ProfileViewSet(viewsets.ModelViewSet):
     queryset = UserProfile.objects.all()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, CanEditOwnProfilePermission]
     serializer_class = ProfileSerializer
     lookup_field = "username"
     lookup_value_regex = r"[^/]+"
+    http_method_names = ["get", "put", "patch"]
 
     def get_object(self):
         profile = get_object_or_404(
