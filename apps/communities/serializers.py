@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from apps.accounts.serializers import (
-    CurrentUserSerializer,
+    PublicUserSerializer,
 )  # consider a public/minimal user serializer
 from apps.posts.models import Post
 
@@ -16,7 +16,7 @@ class CategorySerializer(serializers.ModelSerializer):
 
 
 class CommunitySerializer(serializers.ModelSerializer):
-    creator = CurrentUserSerializer(read_only=True)
+    creator = PublicUserSerializer(read_only=True)
     category = CategorySerializer(read_only=True)
     category_id = serializers.PrimaryKeyRelatedField(
         queryset=Category.objects.all(),
@@ -117,7 +117,7 @@ class CommunityMemberSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_user(self, obj):
-        return CurrentUserSerializer(obj.user, context=self.context).data
+        return PublicUserSerializer(obj.user, context=self.context).data
 
 
 class CommunityDetailSerializer(serializers.Serializer):

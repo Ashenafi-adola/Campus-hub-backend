@@ -7,7 +7,7 @@ from django.db import transaction
 from rest_framework import exceptions, serializers
 
 from apps.accounts.serializers import (
-    CurrentUserSerializer,
+    PublicUserSerializer,
 )  # consider a minimal public serializer
 from apps.communities.models import Community
 from apps.communities.serializers import CommunitySerializer
@@ -103,7 +103,7 @@ class PostSerializer(serializers.ModelSerializer):
 
     # ---- read side (uses view annotations when present) ----
     def get_author(self, obj):
-        return CurrentUserSerializer(obj.author, context=self.context).data
+        return PublicUserSerializer(obj.author, context=self.context).data
 
     def get_community(self, obj):
         return CommunitySerializer(obj.community, context=self.context).data
@@ -348,7 +348,7 @@ class SavedPostSerializer(serializers.ModelSerializer):
         return post
 
     def get_user(self, obj):
-        return CurrentUserSerializer(obj.user, context=self.context).data
+        return PublicUserSerializer(obj.user, context=self.context).data
 
     def get_post(self, obj):
         return PostSerializer(obj.post, context=self.context).data

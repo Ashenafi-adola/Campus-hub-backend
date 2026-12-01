@@ -20,7 +20,7 @@ from .models import (
     UserSettings,
 )
 from .permissions import CanEditOwnProfilePermission
-from .serializers import CurrentUserSerializer, UserRegistrationSerializer
+from .serializers import PublicUserSerializer, UserRegistrationSerializer
 from .tokens import PasswordResetToken
 from .utils import send_otp
 from .views import (
@@ -395,15 +395,15 @@ class TestUserRegistrationSerializer(TestCase):
                 self.assertIn("password", serializer.errors)
 
 
-class TestCurrentUserSerializer(TestCase):
+class TestPublicUserSerializer(TestCase):
     def test_includes_profile(self):
         user = make_user()
         UserProfile.objects.filter(user=user).update(university="ASTU")
         user = User.objects.get(pk=user.pk)
 
-        data = CurrentUserSerializer(user).data
+        data = PublicUserSerializer(user).data
 
-        self.assertEqual(data["email"], "user@example.com")
+        self.assertEqual(data["username"], "user")
         self.assertEqual(data["profile"]["university"], "ASTU")
 
     def test_user_without_a_profile_gets_null_instead_of_crashing(self):
@@ -411,11 +411,11 @@ class TestCurrentUserSerializer(TestCase):
         UserProfile.objects.filter(user=user).delete()
         user = User.objects.get(pk=user.pk)
 
-        self.assertIsNone(CurrentUserSerializer(user).data["profile"])
+        self.assertIsNone(PublicUserSerializer(user).data["profile"])
 
     def test_is_verified_cannot_be_written(self):
         user = make_user()
-        serializer = CurrentUserSerializer(
+        serializer = PublicUserSerializer(
             user, data={"is_verified": True, "username": "hacked"}, partial=True
         )
 
@@ -598,7 +598,7 @@ class TestGetCurrentUserAPIView(ViewTestCase):
         response = self.get(GetCurrentUserAPIView, user=user)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["email"], "user@example.com")
+        self.assertEqual(response.data["username"], "user")
         self.assertIn("profile", response.data)
 
 

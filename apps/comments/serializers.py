@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from apps.accounts.serializers import (
-    CurrentUserSerializer,
+    PublicUserSerializer,
 )  # consider a public/minimal author serializer
 from apps.posts.models import Post
 
@@ -69,7 +69,7 @@ class CommentSerializer(serializers.ModelSerializer):
 
     # ---- read-only computed fields ----
     def get_author(self, obj):
-        return CurrentUserSerializer(obj.author, context=self.context).data
+        return PublicUserSerializer(obj.author, context=self.context).data
 
     def get_upvote(self, obj):
         count = getattr(obj, "upvote_count", None)

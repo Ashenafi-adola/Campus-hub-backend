@@ -151,7 +151,6 @@ class CommunitySerializerTests(TestCase):
 
         self.assertEqual(data["creator"]["id"], self.creator.id)
         self.assertEqual(data["creator"]["username"], "creator")
-        self.assertEqual(data["creator"]["email"], "creator@example.com")
         self.assertEqual(data["member_count"], 2)
         self.assertTrue(data["is_member"])
         self.assertFalse(data["can_manage"])
@@ -234,8 +233,6 @@ class CommunitySerializerTests(TestCase):
         self.assertTrue(data["joined_at"])
         self.assertEqual(data["user"]["id"], self.member.id)
         self.assertEqual(data["user"]["username"], self.member.username)
-        self.assertEqual(data["user"]["email"], self.member.email)
-        self.assertIn("is_verified", data["user"])
         self.assertIn("avatar", data["user"]["profile"])
         self.assertNotIn("password", data["user"])
 

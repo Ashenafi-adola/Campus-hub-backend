@@ -125,13 +125,27 @@ class CurrentUserSerializer(serializers.ModelSerializer):
             "id",
             "username",
             "email",
-            "is_verified",
             "created_at",
             "updated_at",
             "profile",
         ]
         # Nothing here should be writable through this serializer. In
         # particular `is_verified` must never be client-controlled.
+        read_only_fields: ClassVar[list[str]] = fields
+
+
+class PublicUserSerializer(serializers.ModelSerializer):
+    profile = ProfileSerializer(read_only=True, allow_null=True)
+
+    class Meta:
+        model = User
+        fields: ClassVar[list[str]] = [
+            "id",
+            "username",
+            "created_at",
+            "updated_at",
+            "profile",
+        ]
         read_only_fields: ClassVar[list[str]] = fields
 
 
