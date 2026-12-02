@@ -50,6 +50,41 @@ class CommentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Comment content cannot be empty.")
         return value
 
+    def validate_post(self, post):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        is_authenticated = user is not None and user.is_authenticated
+        community = post.community
+
+        if not community.is_active:
+            raise serializers.ValidationError(
+                "Comments cannot be added to posts in inactive communities."
+            )
+
+        if post.status != "published":
+            if (
+                not is_authenticated
+                or post.author_id != user.pk
+                or post.status != "draft"
+            ):
+                raise serializers.ValidationError(
+                    "Comments can only be added to published posts or your own drafts."
+                )
+
+        if not community.is_private:
+            return post
+
+        if is_authenticated and (
+            post.author_id == user.pk
+            or community.is_member(user)
+            or community.can_manage(user)
+        ):
+            return post
+
+        raise serializers.ValidationError(
+            "You cannot comment on posts in private communities."
+        )
+
     def validate(self, attrs):
         if self.instance is not None:
             # post/parent are immutable after creation

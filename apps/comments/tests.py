@@ -4,10 +4,11 @@ from django.test import TestCase
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APIClient
+from types import SimpleNamespace
 
 from apps.comments.models import Comment
 from apps.comments.serializers import CommentSerializer
-from apps.communities.models import Community
+from apps.communities.models import Community, CommunityMember
 from apps.posts.models import Post
 
 User = get_user_model()
@@ -187,3 +188,77 @@ class CommentSerializerTests(TestCase):
         comment = serializer.save(author=self.user)
         self.assertEqual(comment.parent, parent)
         self.assertFalse(comment.accepted)
+
+    def test_serializer_rejects_post_in_private_community_for_non_member(self):
+        non_member = User.objects.create_user(
+            email="private-non-member@example.com",
+            username="private-non-member",
+            password="secret123",
+        )
+        private_community = Community.objects.create(
+            name="Private Comment Community",
+            description="Private community.",
+            creator=self.user,
+            is_private=True,
+        )
+        private_post = Post.objects.create(
+            author=self.user,
+            community=private_community,
+            title="Private post",
+            content="Private content.",
+            post_type="question",
+            status="published",
+        )
+
+        serializer = CommentSerializer(
+            data={"content": "Comment", "post": private_post.pk},
+            context={"request": SimpleNamespace(user=non_member)},
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("post", serializer.errors)
+
+    def test_serializer_allows_post_in_private_community_for_member(self):
+        private_community = Community.objects.create(
+            name="Private Member Community",
+            description="Private member community.",
+            creator=self.user,
+            is_private=True,
+        )
+        CommunityMember.objects.create(
+            community=private_community,
+            user=self.user,
+            role="member",
+        )
+        private_post = Post.objects.create(
+            author=self.user,
+            community=private_community,
+            title="Private member post",
+            content="Private member content.",
+            post_type="question",
+            status="published",
+        )
+
+        serializer = CommentSerializer(
+            data={"content": "Comment", "post": private_post.pk},
+            context={"request": SimpleNamespace(user=self.user)},
+        )
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+
+    def test_serializer_allows_owner_to_comment_on_draft(self):
+        draft_post = Post.objects.create(
+            author=self.user,
+            community=self.community,
+            title="Draft post",
+            content="Draft content.",
+            post_type="question",
+            status="draft",
+        )
+
+        serializer = CommentSerializer(
+            data={"content": "Comment", "post": draft_post.pk},
+            context={"request": SimpleNamespace(user=self.user)},
+        )
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
