@@ -48,9 +48,9 @@ INSTALLED_APPS = [
 ]
 
 CLOUDINARY_STORAGE = {
-    "CLOUD_NAME": env("CLOUDINARY_CLOUD_NAME", default="your_cloud_name"),
-    "API_KEY": env("CLOUDINARY_API_KEY", default="your_api_key"),
-    "API_SECRET": env("CLOUDINARY_API_SECRET", default="your_api_secret"),
+    "CLOUD_NAME": env.str("CLOUDINARY_CLOUD_NAME"),
+    "API_KEY": env.str("CLOUDINARY_API_KEY"),
+    "API_SECRET": env.str("CLOUDINARY_API_SECRET"),
 }
 
 AUTH_USER_MODEL = "accounts.User"
