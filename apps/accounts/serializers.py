@@ -124,6 +124,7 @@ class CurrentUserSerializer(serializers.ModelSerializer):
         fields: ClassVar[list[str]] = [
             "id",
             "username",
+            "is_verified",
             "email",
             "created_at",
             "updated_at",
