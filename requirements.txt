@@ -45,3 +45,6 @@ whitenoise>=6.9,<7.0
 django-anymail
 black
 ruff
+
+cloudinary 
+django-cloudinary-storage

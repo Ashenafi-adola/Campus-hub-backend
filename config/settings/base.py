@@ -36,6 +36,8 @@ INSTALLED_APPS = [
     "apps.communities",
     "apps.posts",
     # external apps
+    "cloudinary",
+    "cloudinary_storage",
     "rest_framework",
     "rest_framework_simplejwt.token_blacklist",
     "corsheaders",
@@ -44,6 +46,12 @@ INSTALLED_APPS = [
     "channels",
     "anymail",
 ]
+
+CLOUDINARY_STORAGE = {
+    "CLOUD_NAME": env("CLOUDINARY_CLOUD_NAME", default="your_cloud_name"),
+    "API_KEY": env("CLOUDINARY_API_KEY", default="your_api_key"),
+    "API_SECRET": env("CLOUDINARY_API_SECRET", default="your_api_secret"),
+}
 
 AUTH_USER_MODEL = "accounts.User"
 
