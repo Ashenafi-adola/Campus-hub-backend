@@ -181,6 +181,18 @@ class CommunitySerializerTests(TestCase):
         self.assertEqual(serializer.validated_data["category"], category)
         self.assertNotIn("color", serializer.validated_data)
 
+    def test_serializer_ignores_blank_rules(self):
+        serializer = CommunitySerializer(
+            data={
+                "name": "Developer Circle",
+                "description": "A community for developers.",
+                "rules": [""],
+            }
+        )
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(serializer.validated_data["rules"], [])
+
     def test_detail_serializer_returns_serialized_community_and_posts(self):
         request = APIRequestFactory().get("/")
         request.user = self.member

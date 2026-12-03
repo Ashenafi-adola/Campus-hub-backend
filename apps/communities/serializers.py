@@ -18,6 +18,10 @@ class CategorySerializer(serializers.ModelSerializer):
 class CommunitySerializer(serializers.ModelSerializer):
     creator = PublicUserSerializer(read_only=True)
     category = CategorySerializer(read_only=True)
+    rules = serializers.ListField(
+        child=serializers.CharField(max_length=255, allow_blank=True),
+        required=False,
+    )
     category_id = serializers.PrimaryKeyRelatedField(
         queryset=Category.objects.all(),
         source="category",
@@ -64,6 +68,10 @@ class CommunitySerializer(serializers.ModelSerializer):
             "is_active",
             "is_featured",
             "color",
+            "member_limit",
+            "member_count",
+            "is_member",
+            "can_manage",
         ]
 
     # ---- validation ----
