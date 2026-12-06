@@ -173,7 +173,7 @@ class TestUserModel(TestCase):
         self.assertEqual(user.email, "testuser@example.com")
         self.assertTrue(user.check_password(PASSWORD))
         self.assertTrue(user.is_active)
-        self.assertTrue(user.is_verified)
+        self.assertFalse(user.is_verified)
         self.assertFalse(user.is_staff)
 
     def test_create_user_requires_email(self):
@@ -507,7 +507,7 @@ class TestVerifyEmailAPIView(ViewTestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("error", response.data)
         self.user.refresh_from_db()
-        self.assertTrue(self.user.is_verified)
+        self.assertFalse(self.user.is_verified)
 
     def test_missing_or_non_numeric_code_returns_400_not_500(self):
         for code in [None, "", "abcdef"]:
@@ -579,7 +579,7 @@ class TestVerifyEmailAPIView(ViewTestCase):
             VerifyEmailAPIView, {"email": "verifyapi@example.com", "action": "resend"}
         )
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
         mock_send_otp.assert_not_called()
 
 

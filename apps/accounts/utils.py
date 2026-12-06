@@ -12,7 +12,7 @@ def _send_polished_email(subject, text_body, html_body, email):
     message = EmailMultiAlternatives(
         subject=subject,
         body=text_body,
-        from_email="campusehub089@gmail.com",
+        from_email="campushub098@gmail.com",
         to=[email],
     )
     message.attach_alternative(html_body, "text/html")
