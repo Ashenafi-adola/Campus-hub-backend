@@ -40,6 +40,4 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 
 
-EMAIL_BACKEND = "anymail.backends.resend.EmailBackend"
-ANYMAIL = {"RESEND_API_KEY": env("RESEND_API_KEY", default="")}
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL")
