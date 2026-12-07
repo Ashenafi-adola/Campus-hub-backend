@@ -1,18 +1,21 @@
-import random
-from smtplib import SMTPException
+import logging
+import secrets
 
+from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
+
+logger = logging.getLogger(__name__)
 
 
 def generate_otp():
-    return random.randint(100000, 999999)
+    return 100000 + secrets.randbelow(900000)
 
 
 def _send_polished_email(subject, text_body, html_body, email):
     message = EmailMultiAlternatives(
         subject=subject,
         body=text_body,
-        from_email="campushub098@gmail.com",
+        from_email=settings.DEFAULT_FROM_EMAIL,
         to=[email],
     )
     message.attach_alternative(html_body, "text/html")
@@ -48,12 +51,13 @@ def send_otp(email, code):
         """
         _send_polished_email("Welcome to CampusHub!", text_body, html_body, email)
         return True
-    except (OSError, SMTPException):
+    except Exception:
+        logger.exception("Failed to send email to %s", email)
         return False
 
 
 def send_password_reset_link(email, token):
-    reset_url = f"http://localhost:3000/reset-pwd?token={token}"
+    reset_url = f"{settings.FRONTEND_URL.rstrip('/')}/reset-pwd?token={token}"
     try:
         text_body = (
             "Hello!\n\n"
@@ -84,7 +88,8 @@ def send_password_reset_link(email, token):
         """
         _send_polished_email("Your password reset link", text_body, html_body, email)
         return True
-    except (OSError, SMTPException):
+    except Exception:
+        logger.exception("Failed to send email to %s", email)
         return False
 
 
@@ -114,5 +119,6 @@ def successful_password_reset(email):
         """
         _send_polished_email("Successful password update", text_body, html_body, email)
         return True
-    except (OSError, SMTPException):
+    except Exception:
+        logger.exception("Failed to send email to %s", email)
         return False

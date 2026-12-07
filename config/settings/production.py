@@ -41,3 +41,12 @@ X_FRAME_OPTIONS = "DENY"
 
 
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL")
+
+# Email goes out over an HTTPS API (Brevo via Anymail), not SMTP: Render blocks
+# outbound SMTP ports (25/465/587) on free web services.
+EMAIL_BACKEND = "anymail.backends.brevo.EmailBackend"
+ANYMAIL = {"BREVO_API_KEY": env("BREVO_API_KEY")}
+EMAIL_TIMEOUT = 10
+
+# Public URL of the frontend, used to build password-reset links.
+FRONTEND_URL = env("FRONTEND_URL")

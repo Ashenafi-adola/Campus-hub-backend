@@ -233,23 +233,25 @@ Example:
 
 ```env
 DEBUG=True
-
-SECRET_KEY=your-secret-key
-
+SECRET_KEY=generate-a-unique-random-secret
 ALLOWED_HOSTS=localhost,127.0.0.1
-
-DATABASE_URL=postgresql://postgres:password@localhost:5432/campushub
-
+POSTGRES_DB=campushub
+POSTGRES_USER=campushub
+POSTGRES_PASSWORD=campushub_local_dev
+DATABASE_URL=postgresql://campushub:campushub_local_dev@localhost:5432/campushub
 REDIS_URL=redis://localhost:6379/0
-
 CORS_ALLOWED_ORIGINS=http://localhost:3000
-
-EMAIL_HOST=
+CSRF_TRUSTED_ORIGINS=http://localhost:3000
 EMAIL_PORT=587
 EMAIL_HOST_USER=
 EMAIL_HOST_PASSWORD=
 EMAIL_USE_TLS=True
 ```
+
+For Docker Compose, the backend automatically uses the `db` and `redis` service
+hosts instead of `localhost`. Replace the development secret and database
+password before deploying; production settings also require `ALLOWED_HOSTS`,
+`CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, and `DEFAULT_FROM_EMAIL`.
 
 ### Important
 

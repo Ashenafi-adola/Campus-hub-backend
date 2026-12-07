@@ -48,13 +48,23 @@ services:
       # App settings
       - key: SECRET_KEY
         generateValue: true
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings.production
       - key: DEBUG
         value: "False"
       - key: ALLOWED_HOSTS
         value: ".onrender.com"
-      # Add secrets from your .env here; you enter them in the dashboard
-      # - key: SOME_API_KEY
-      #   sync: false
+      # Secrets and per-environment values: enter them in the Render dashboard
+      - key: BREVO_API_KEY
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: CSRF_TRUSTED_ORIGINS
+        sync: false
 
   # -----------------------------
   # Redis (Render Key Value)
