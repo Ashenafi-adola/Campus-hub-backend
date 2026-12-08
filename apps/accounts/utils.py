@@ -23,37 +23,39 @@ def _send_polished_email(subject, text_body, html_body, email):
 
 
 def send_otp(email, code):
-    try:
-        text_body = (
-            "Hello!\n\n"
-            "Thank you for joining CampusHub. We are excited to have you with us.\n\n"
-            f"Your one-time password (OTP) is: {code}\n\n"
-            "Please use this code to verify your email address.\n\n"
-            "Best regards,\nThe CampusHub Team"
-        )
-        html_body = f"""
-        <html>
-          <body style="margin:0; padding:0; background-color:#f4f7fb; font-family:Arial,sans-serif; color:#1f2937;">
-            <div style="max-width:600px; margin:32px auto; background:#ffffff; border-radius:12px; overflow:hidden; border:1px solid #e5e7eb;">
-              <div style="background:linear-gradient(135deg,#2563eb,#7c3aed); padding:24px 32px; color:#ffffff;">
-                <h2 style="margin:0; font-size:28px;">Welcome to CampusHub!</h2>
-              </div>
-              <div style="padding:32px 24px;">
-                <p style="margin:0 0 16px; font-size:16px; line-height:1.6;">Thank you for joining CampusHub. We are excited to have you with us.</p>
-                <p style="margin:0 0 16px; font-size:16px; line-height:1.6;">Your one-time password (OTP) is:</p>
-                <div style="margin:20px 0; background:#eef2ff; border:1px solid #c7d2fe; border-radius:10px; padding:18px; text-align:center; font-size:32px; letter-spacing:4px; font-weight:bold; color:#1e3a8a;">{code}</div>
-                <p style="margin:0; font-size:16px; line-height:1.6;">Please use this code to verify your email address.</p>
-                <p style="margin-top:28px; margin-bottom:0; font-size:16px; line-height:1.6; color:#4b5563;">Best regards,<br><strong>The CampusHub Team</strong></p>
-              </div>
+    text_body = (
+        "Hello!\n\n"
+        "Thank you for joining CampusHub. We are excited to have you with us.\n\n"
+        f"Your one-time password (OTP) is: {code}\n\n"
+        "Please use this code to verify your email address.\n\n"
+        "Best regards,\nThe CampusHub Team"
+    )
+    html_body = f"""
+      <html>
+        <body style="margin:0; padding:0; background-color:#f4f7fb; font-family:Arial,sans-serif; color:#1f2937;">
+          <div style="max-width:600px; margin:32px auto; background:#ffffff; border-radius:12px; overflow:hidden; border:1px solid #e5e7eb;">
+            <div style="background:linear-gradient(135deg,#2563eb,#7c3aed); padding:24px 32px; color:#ffffff;">
+              <h2 style="margin:0; font-size:28px;">Welcome to CampusHub!</h2>
             </div>
-          </body>
-        </html>
-        """
-        _send_polished_email("Welcome to CampusHub!", text_body, html_body, email)
-        return True
-    except Exception:
-        logger.exception("Failed to send email to %s", email)
-        return False
+            <div style="padding:32px 24px;">
+              <p style="margin:0 0 16px; font-size:16px; line-height:1.6;">Thank you for joining CampusHub. We are excited to have you with us.</p>
+              <p style="margin:0 0 16px; font-size:16px; line-height:1.6;">Your one-time password (OTP) is:</p>
+              <div style="margin:20px 0; background:#eef2ff; border:1px solid #c7d2fe; border-radius:10px; padding:18px; text-align:center; font-size:32px; letter-spacing:4px; font-weight:bold; color:#1e3a8a;">{code}</div>
+              <p style="margin:0; font-size:16px; line-height:1.6;">Please use this code to verify your email address.</p>
+              <p style="margin-top:28px; margin-bottom:0; font-size:16px; line-height:1.6; color:#4b5563;">Best regards,<br><strong>The CampusHub Team</strong></p>
+            </div>
+          </div>
+        </body>
+      </html>
+      """
+    _send_polished_email("Welcome to CampusHub!", text_body, html_body, email)
+
+    return True
+
+
+# except Exception:
+#     logger.exception("Failed to send email to %s", email)
+#     return False
 
 
 def send_password_reset_link(email, token):
