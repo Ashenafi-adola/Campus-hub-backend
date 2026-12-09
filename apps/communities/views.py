@@ -4,14 +4,16 @@ from django.db.models import Q
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import (
-    SAFE_METHODS,
-    BasePermission,
     IsAuthenticated,
     IsAuthenticatedOrReadOnly,
 )
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from apps.communities.permissions import (
+    CanManageCategories,
+    IsCommunityManagerOrReadOnly,
+)
 from apps.communities.services import (
     COMMUNITY_LIST_CACHE_TTL,
     _list_cache_key,
@@ -27,19 +29,8 @@ from .serializers import (
 )
 
 
-class IsCommunityManagerOrReadOnly(BasePermission):
-    """Managers (creator/admin/moderator) can edit; only the creator can delete."""
-
-    def has_object_permission(self, request, view, obj):
-        if request.method in SAFE_METHODS:
-            return True
-        if view.action == "destroy":
-            return obj.creator_id == request.user.pk
-        return obj.can_manage(request.user)
-
-
 class CategoryViewSet(ModelViewSet):
-    permission_classes = [IsAuthenticatedOrReadOnly]
+    permission_classes = [CanManageCategories, IsAuthenticatedOrReadOnly]
     serializer_class = CategorySerializer
     queryset = Category.objects.all()
     lookup_field = "slug"
