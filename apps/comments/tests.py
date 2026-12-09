@@ -246,9 +246,121 @@ class CommentSerializerTests(TestCase):
 
         self.assertTrue(serializer.is_valid(), serializer.errors)
 
+
+class CommentVisibilityTests(TestCase):
+    def setUp(self):
+        self.author = User.objects.create_user(
+            email="visibility-author@example.com",
+            username="visibility-author",
+            password="secret123",
+        )
+        self.community = Community.objects.create(
+            name="Comment Community",
+            description="A community for comment tests.",
+            creator=self.author,
+        )
+        self.member = User.objects.create_user(
+            email="visibility-member@example.com",
+            username="visibility-member",
+            password="secret123",
+        )
+        self.non_member = User.objects.create_user(
+            email="visibility-non-member@example.com",
+            username="visibility-non-member",
+            password="secret123",
+        )
+        self.public_community = Community.objects.create(
+            name="Public visibility community",
+            description="Public community.",
+            creator=self.author,
+        )
+        self.private_community = Community.objects.create(
+            name="Private visibility community",
+            description="Private community.",
+            creator=self.author,
+            is_private=True,
+        )
+        CommunityMember.objects.create(
+            community=self.private_community,
+            user=self.member,
+        )
+        self.public_post = Post.objects.create(
+            author=self.author,
+            community=self.public_community,
+            title="Public post",
+            content="Public content.",
+            post_type="question",
+            status="published",
+        )
+        self.private_post = Post.objects.create(
+            author=self.author,
+            community=self.private_community,
+            title="Private post",
+            content="Private content.",
+            post_type="question",
+            status="published",
+        )
+        self.public_comment = Comment.objects.create(
+            author=self.author,
+            post=self.public_post,
+            content="Public comment.",
+        )
+        self.private_comment = Comment.objects.create(
+            author=self.author,
+            post=self.private_post,
+            content="Private comment.",
+        )
+        self.private_reply = Comment.objects.create(
+            author=self.author,
+            post=self.private_post,
+            parent=self.private_comment,
+            content="Private reply.",
+        )
+        self.client = APIClient()
+
+    def _list_comments(self, user, post):
+        if user is not None:
+            self.client.force_authenticate(user=user)
+        else:
+            self.client.force_authenticate(user=None)
+        return self.client.get(
+            reverse("comments-list"),
+            {"post_id": post.pk},
+        )
+
+    def test_anonymous_and_non_member_users_only_see_public_comments(self):
+        public_response = self._list_comments(None, self.public_post)
+        self.assertEqual(public_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [comment["id"] for comment in public_response.data],
+            [self.public_comment.pk],
+        )
+
+        private_response = self._list_comments(self.non_member, self.private_post)
+        self.assertEqual(private_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(private_response.data, [])
+
+        detail_response = self.client.get(
+            reverse("comments-detail", args=[self.private_comment.pk])
+        )
+        self.assertEqual(detail_response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_active_members_can_see_private_comments_and_replies(self):
+        response = self._list_comments(self.member, self.private_post)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [comment["id"] for comment in response.data],
+            [self.private_comment.pk],
+        )
+        self.assertEqual(
+            [reply["id"] for reply in response.data[0]["replies"]],
+            [self.private_reply.pk],
+        )
+
     def test_serializer_allows_owner_to_comment_on_draft(self):
         draft_post = Post.objects.create(
-            author=self.user,
+            author=self.author,
             community=self.community,
             title="Draft post",
             content="Draft content.",
@@ -258,7 +370,7 @@ class CommentSerializerTests(TestCase):
 
         serializer = CommentSerializer(
             data={"content": "Comment", "post": draft_post.pk},
-            context={"request": SimpleNamespace(user=self.user)},
+            context={"request": SimpleNamespace(user=self.author)},
         )
 
         self.assertTrue(serializer.is_valid(), serializer.errors)

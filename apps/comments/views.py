@@ -1,6 +1,6 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Prefetch
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import (
@@ -10,6 +10,8 @@ from rest_framework.permissions import (
 )
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
+
+from apps.communities.models import CommunityMember
 
 from .models import Comment
 from .serializers import CommentSerializer
@@ -25,6 +27,22 @@ def annotated_comments(user):
         upvote_count=Count("upvote", distinct=True),
         downvote_count=Count("downvote", distinct=True),
     )
+
+    if user.is_authenticated:
+        qs = qs.annotate(
+            _is_active_community_member=Exists(
+                CommunityMember.objects.filter(
+                    community_id=OuterRef("post__community_id"),
+                    user_id=user.pk,
+                    is_active=True,
+                )
+            )
+        ).filter(
+            Q(post__community__is_private=False) | Q(_is_active_community_member=True)
+        )
+    else:
+        qs = qs.filter(post__community__is_private=False)
+
     if user.is_authenticated:
         qs = qs.annotate(
             is_upvoted=Exists(
@@ -62,8 +80,10 @@ class CommentViewSet(ModelViewSet):
                 raise ValidationError(
                     {"post_id": "A numeric post_id query parameter is required."}
                 )
-            return base.filter(parent__isnull=True, post_id=post_id).prefetch_related(
-                Prefetch("replies", queryset=base)
+            return (
+                base.filter(parent__isnull=True, post_id=post_id)
+                .prefetch_related(Prefetch("replies", queryset=base))
+                .filter()
             )
 
         return base.prefetch_related(Prefetch("replies", queryset=base))
