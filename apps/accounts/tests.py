@@ -20,10 +20,15 @@ from .models import (
     UserSettings,
 )
 from .permissions import CanEditOwnProfilePermission
-from .serializers import PublicUserSerializer, UserRegistrationSerializer
+from .serializers import (
+    AccountSerializer,
+    PublicUserSerializer,
+    UserRegistrationSerializer,
+)
 from .tokens import PasswordResetToken
 from .utils import send_otp
 from .views import (
+    AccountViewSet,
     ConfirmPasswordResetView,
     CreateUserAPIView,
     GetCurrentUserAPIView,
@@ -424,9 +429,140 @@ class TestPublicUserSerializer(TestCase):
         self.assertNotIn("username", serializer.validated_data)
 
 
+class TestAccountSerializer(TestCase):
+    def test_username_is_writable_but_account_fields_are_read_only(self):
+        user = make_user()
+        user.is_verified = True
+        user.save(update_fields=["is_verified"])
+        original_email = user.email
+        original_created_at = user.created_at
+        serializer = AccountSerializer(
+            user,
+            data={
+                "username": "updated-user",
+                "email": "changed@example.com",
+                "is_verified": False,
+                "created_at": "2000-01-01T00:00:00Z",
+                "updated_at": "2000-01-01T00:00:00Z",
+            },
+            partial=True,
+        )
+
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+        self.assertEqual(serializer.validated_data, {"username": "updated-user"})
+        updated_user = serializer.save()
+
+        self.assertEqual(updated_user.username, "updated-user")
+        self.assertEqual(updated_user.email, original_email)
+        self.assertTrue(updated_user.is_verified)
+        self.assertEqual(updated_user.created_at, original_created_at)
+
+
 # --------------------------------------------------------------------------- #
 #  Views                                                                      #
 # --------------------------------------------------------------------------- #
+
+
+@override_settings(AUTH_PASSWORD_VALIDATORS=PASSWORD_VALIDATORS)
+class TestAccountViewSet(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = make_user(email="account@example.com", username="accountuser")
+        self.other_user = make_user(email="other@example.com", username="otheruser")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.account_url = f"/api/v1/auth/account/{self.user.email}/"
+
+    def test_retrieves_the_authenticated_users_account(self):
+        response = self.client.get(self.account_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["id"], self.user.pk)
+        self.assertEqual(response.data["email"], self.user.email)
+        self.assertEqual(response.data["username"], self.user.username)
+
+    def test_account_url_for_another_email_does_not_return_that_account(self):
+        response = self.client.get(f"/api/v1/auth/account/{self.other_user.email}/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["id"], self.user.pk)
+        self.assertNotEqual(response.data["id"], self.other_user.pk)
+
+    def test_anonymous_account_requests_are_rejected(self):
+        self.client.force_authenticate(user=None)
+
+        response = self.client.get(self.account_url)
+
+        self.assertIn(
+            response.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+
+    def test_owner_can_update_username(self):
+        response = self.client.patch(
+            self.account_url,
+            {"username": "renamed"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.username, "renamed")
+
+    def test_change_password_rejects_missing_values_and_incorrect_old_password(self):
+        url = f"{self.account_url}change_password/"
+
+        missing = self.client.post(url, {"old_password": PASSWORD}, format="json")
+        incorrect = self.client.post(
+            url,
+            {"old_password": "incorrect", "new_password": NEW_PASSWORD},
+            format="json",
+        )
+
+        self.assertEqual(missing.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("detail", missing.data)
+        self.assertEqual(incorrect.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("old", incorrect.data)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(PASSWORD))
+
+    def test_change_password_rejects_reuse_and_weak_passwords(self):
+        url = f"{self.account_url}change_password/"
+        same_password = self.client.post(
+            url,
+            {"old_password": PASSWORD, "new_password": PASSWORD},
+            format="json",
+        )
+        weak_password = self.client.post(
+            url,
+            {"old_password": PASSWORD, "new_password": "short"},
+            format="json",
+        )
+
+        self.assertEqual(same_password.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("new", same_password.data)
+        self.assertEqual(weak_password.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("new", weak_password.data)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(PASSWORD))
+
+    @patch("apps.accounts.views.successful_password_reset")
+    def test_change_password_updates_password_and_sends_reset_notification(
+        self, mock_successful_password_reset
+    ):
+        url = f"{self.account_url}change_password/"
+
+        response = self.client.post(
+            url,
+            {"old_password": PASSWORD, "new_password": NEW_PASSWORD},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data, {"detail": "Password changed successfully."})
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(NEW_PASSWORD))
+        mock_successful_password_reset.assert_called_once_with(self.user.email)
 
 
 @override_settings(AUTH_PASSWORD_VALIDATORS=PASSWORD_VALIDATORS)

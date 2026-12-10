@@ -19,3 +19,13 @@ class CanEditOwnProfilePermission(permissions.BasePermission):
         return (
             request.method in permissions.SAFE_METHODS or obj.user_id == request.user.pk
         )
+
+
+class IsAccountOwner(permissions.BasePermission):
+    """Allow access only to the owner of the account."""
+
+    def has_permission(self, request, view):
+        return bool(request.user and request.user.is_authenticated)
+
+    def has_object_permission(self, request, view, obj):
+        return obj == request.user  # for related models: obj.user == request.user

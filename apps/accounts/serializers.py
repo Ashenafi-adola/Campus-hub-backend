@@ -115,6 +115,25 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
         return user
 
 
+class AccountSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields: ClassVar[list[str]] = [
+            "id",
+            "username",
+            "email",
+            "is_verified",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields: ClassVar[list[str]] = [
+            "email",
+            "is_verified",
+            "created_at",
+            "updated_at",
+        ]
+
+
 class CurrentUserSerializer(serializers.ModelSerializer):
     # allow_null: a user without a profile row gets `null` instead of a crash.
     profile = ProfileSerializer(read_only=True, allow_null=True)

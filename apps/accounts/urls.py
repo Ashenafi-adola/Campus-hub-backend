@@ -4,6 +4,7 @@ from . import views
 
 router = DefaultRouter()
 router.register("profile", views.ProfileViewSet, basename="profile")
+router.register("account", views.AccountViewSet, basename="account")
 
 urlpatterns = [
     path("register/", views.CreateUserAPIView.as_view()),
@@ -12,5 +13,4 @@ urlpatterns = [
     path("me/", views.GetCurrentUserAPIView.as_view()),
     path("password-reset/", views.RequestPasswordResetView.as_view()),
     path("password-reset/confirm/", views.ConfirmPasswordResetView.as_view()),
-    path("change-password/", views.ChangePasswordAPIView.as_view()),
 ] + router.urls

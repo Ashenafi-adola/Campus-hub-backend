@@ -1,5 +1,6 @@
 from typing import ClassVar
 
+from rest_framework.decorators import action
 from django.contrib.auth import get_user_model
 from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -21,8 +22,9 @@ from .models import (
     OTPInvalidError,
     UserProfile,
 )
-from .permissions import CanEditOwnProfilePermission
+from .permissions import CanEditOwnProfilePermission, IsAccountOwner
 from .serializers import (
+    AccountSerializer,
     CurrentUserSerializer,
     LogoutSerializer,
     ProfileSerializer,
@@ -58,6 +60,68 @@ class CreateUserAPIView(generics.CreateAPIView):
             code = generate_otp()
             EmailVerificationOTP(user=user).generate(code=code)
             send_otp(email=user.email, code=code)
+
+
+class AccountViewSet(viewsets.ModelViewSet):
+    serializer_class = AccountSerializer
+    queryset = User.objects.all()
+    permission_classes: ClassVar[list[type[BasePermission]]] = [IsAccountOwner]
+    lookup_field = "email"
+    lookup_value_regex = r"[^/]+"
+    http_method_names = ["get", "put", "patch", "delete", "post"]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "change_password"
+
+    def get_object(self):
+        return self.request.user
+
+    @action(detail=True, methods=["post"])
+    def change_password(self, request, email=None):
+        old_password = request.data.get("old_password")
+        new_password = request.data.get("new_password")
+        user = request.user
+
+        if (
+            not isinstance(old_password, str)
+            or not isinstance(new_password, str)
+            or not old_password
+            or not new_password
+        ):
+            return Response(
+                {"detail": "Old and new passwords are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not user.check_password(old_password):
+            message = "Your current password is incorrect."
+            return Response(
+                {"detail": message, "old": [message]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if old_password == new_password:
+            message = "The new password must be different from the current one."
+            return Response(
+                {"detail": message, "new": [message]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            password_validation.validate_password(new_password, user)
+        except DjangoValidationError as exc:
+            messages = list(exc.messages)  # `.message` doesn't exist on list errors
+            return Response(
+                {"detail": messages[0], "new": messages},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user.set_password(new_password)
+        user.save(update_fields=["password"])
+        successful_password_reset(user.email)
+        return Response(
+            {"detail": "Password changed successfully."},
+            status=status.HTTP_200_OK,
+        )
 
 
 class LogoutView(APIView):
@@ -240,58 +304,5 @@ class ConfirmPasswordResetView(APIView):
         successful_password_reset(user.email)
         return Response(
             {"detail": "Password has been reset successfully."},
-            status=status.HTTP_200_OK,
-        )
-
-
-class ChangePasswordAPIView(APIView):
-    permission_classes = [IsAuthenticated]
-    throttle_classes = [ScopedRateThrottle]
-    throttle_scope = "change_password"
-
-    def post(self, request):
-        old_password = request.data.get("old_password")
-        new_password = request.data.get("new_password")
-        user = request.user
-
-        if (
-            not isinstance(old_password, str)
-            or not isinstance(new_password, str)
-            or not old_password
-            or not new_password
-        ):
-            return Response(
-                {"detail": "Old and new passwords are required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if not user.check_password(old_password):
-            message = "Your current password is incorrect."
-            return Response(
-                {"detail": message, "old": [message]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if old_password == new_password:
-            message = "The new password must be different from the current one."
-            return Response(
-                {"detail": message, "new": [message]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            password_validation.validate_password(new_password, user)
-        except DjangoValidationError as exc:
-            messages = list(exc.messages)  # `.message` doesn't exist on list errors
-            return Response(
-                {"detail": messages[0], "new": messages},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        user.set_password(new_password)
-        user.save(update_fields=["password"])
-        successful_password_reset(user.email)
-        return Response(
-            {"detail": "Password changed successfully."},
             status=status.HTTP_200_OK,
         )
